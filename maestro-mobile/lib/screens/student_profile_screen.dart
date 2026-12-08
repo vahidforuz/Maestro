@@ -13,6 +13,8 @@ import '../models/student.dart';
 import '../models/student_course.dart';
 import '../models/student_project.dart';
 import '../services/maestro_data_source.dart';
+import '../services/invoice_service.dart';
+import 'invoice_panel.dart';
 import '../theme/maestro_theme.dart';
 import '../widgets/maestro_card.dart';
 import '../widgets/status_badge.dart';
@@ -1722,10 +1724,19 @@ class _PaymentsSection extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
+    SupabaseClient? invoiceClient;
+    try {
+      invoiceClient = Supabase.instance.client;
+    } catch (_) {
+      // The legacy local data source does not provide invoice access.
+    }
     final total =
         payments.fold<double>(0, (sum, payment) => sum + payment.amount);
     return ListView(
       children: [
+        if (invoiceClient != null)
+          StudentInvoiceHistory(
+              service: InvoiceService(invoiceClient), studentAppId: student.id),
         MaestroCard(
           child: Column(
             crossAxisAlignment: CrossAxisAlignment.start,

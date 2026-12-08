@@ -28,6 +28,10 @@ class SupabaseEnvironment {
       );
     }
     if (url.isEmpty) return;
+    if (!publishableKey.startsWith('sb_publishable_')) {
+      throw StateError(
+          'SUPABASE_PUBLISHABLE_KEY must be a public publishable key.');
+    }
     final uri = Uri.tryParse(url);
     if (uri == null ||
         !uri.hasAuthority ||

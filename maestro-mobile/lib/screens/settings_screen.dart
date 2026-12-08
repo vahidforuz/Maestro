@@ -1,9 +1,11 @@
 import 'package:flutter/material.dart';
+import 'package:supabase_flutter/supabase_flutter.dart';
 
 import '../models/teacher.dart';
 import '../services/maestro_data_source.dart';
 import '../widgets/maestro_card.dart';
 import '../widgets/section_header.dart';
+import 'invoice_settings_card.dart';
 
 class SettingsScreen extends StatefulWidget {
   const SettingsScreen({
@@ -79,6 +81,10 @@ class _SettingsScreenState extends State<SettingsScreen> {
 
   @override
   Widget build(BuildContext context) {
+    SupabaseClient? invoiceClient;
+    try {
+      invoiceClient = Supabase.instance.client;
+    } catch (_) {}
     return SafeArea(
       child: Padding(
         padding: const EdgeInsets.all(24),
@@ -141,6 +147,11 @@ class _SettingsScreenState extends State<SettingsScreen> {
                     children: [cards[0], const SizedBox(height: 14), cards[1]]);
               },
             ),
+            if (invoiceClient != null) ...[
+              const SizedBox(height: 14),
+              InvoiceSettingsCard(
+                  client: invoiceClient, teacher: widget.teacher),
+            ],
           ],
         ),
       ),

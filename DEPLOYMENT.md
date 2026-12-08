@@ -118,7 +118,8 @@ From `/home/vahid/Maestro`, with the local Docker stack already running:
 python3 scripts/write_local_flutter_config.py
 cd maestro-mobile
 flutter pub get
-flutter run -d chrome --web-port=7357 --dart-define-from-file=.local.flutter.web.json
+cd ..
+python3 scripts/run_maestro.py local
 ```
 
 For cloud staging in a separate browser origin:
@@ -126,13 +127,18 @@ For cloud staging in a separate browser origin:
 ```bash
 cd /home/vahid/Maestro/maestro-mobile
 flutter pub get
-flutter run -d chrome --web-port=7358 --dart-define-from-file=config/cloud-staging.json
+cd ..
+python3 scripts/run_maestro.py cloud-staging
 ```
 
-The local Android emulator remains available with
-`flutter run -d android --dart-define-from-file=.local.flutter.android.json`.
-Cloud staging on Android uses
-`flutter run -d android --dart-define-from-file=config/cloud-staging.json`.
+Open the repository root in VS Code and select the matching `Maestro Chrome` or
+`Maestro Android` profile in Run and Debug. Local profiles need the ignored
+define files generated above. All profiles pass the same define files used by
+the terminal launcher.
+
+For an Android emulator, use `python3 scripts/run_maestro.py local --device android`
+or `python3 scripts/run_maestro.py cloud-staging --device android` from the
+repository root.
 Windows local development keeps `.local.flutter.windows.json`. These commands
 switch the backend at build/launch time; they do not migrate or copy client data.
 Use a separate browser profile for each environment if an Auth session is

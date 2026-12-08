@@ -41,5 +41,20 @@ void main() {
         () => SupabaseEnvironment.validateValues(
             name: 'production', url: '', publishableKey: ''),
         throwsStateError);
+    expect(
+        () => SupabaseEnvironment.validateValues(
+            name: 'local',
+            url: 'http://127.0.0.1:54321',
+            publishableKey: 'not-a-publishable-key'),
+        throwsStateError);
+  });
+
+  test('Flutter reads the selected compile-time configuration', () {
+    if (const bool.hasEnvironment('SUPABASE_URL')) {
+      expect(SupabaseEnvironment.isConfigured, isTrue);
+      expect(SupabaseEnvironment.publishableKey, startsWith('sb_publishable_'));
+      expect(SupabaseEnvironment.name, anyOf('local', 'cloud-staging'));
+      SupabaseEnvironment.validate();
+    }
   });
 }

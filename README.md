@@ -15,15 +15,31 @@ run the desktop GUI app with:
 ```
 
 Flutter client:
+```bash
+cd /home/vahid/Maestro
+npm ci
+npx --no-install supabase start
+cd maestro-mobile && flutter pub get && cd ..
+python3 scripts/run_maestro.py local
 ```
-  cd /home/vahid/Maestro
-  npx --yes supabase start
-  python3 scripts/write_local_flutter_config.py
 
-  cd /home/vahid/Maestro/maestro-mobile
-  flutter pub get
-  flutter run -d chrome --web-port=7357 --dart-define-from-file=.local.flutter.web.json
+The local launcher uses the ignored public config files and generates them from
+the running local stack if missing. Docker Desktop with WSL integration is
+required for the local stack. `supabase` is installed in `node_modules`, so use
+`npx --no-install supabase` instead of a global `supabase` command.
+
+For cloud staging, from the repository root run:
+
+```bash
+python3 scripts/run_maestro.py cloud-staging
 ```
+
+For an Android emulator, use `python3 scripts/run_maestro.py local --device android`
+or `python3 scripts/run_maestro.py cloud-staging --device android`. Start the
+emulator first. In VS Code, open the repository root and choose the matching
+`Maestro Chrome` or `Maestro Android` profile in Run and Debug. Generate local
+config with `python3 scripts/write_local_flutter_config.py` before using the
+local VS Code profiles.
 
 ## Flutter + Supabase migration status
 

@@ -16,12 +16,22 @@ The script creates ignored Dart-define files with the local Supabase URL and **p
 
 ## Chrome
 
-From `maestro-mobile/`:
+From the repository root, with the local Supabase stack running:
 
 ```bash
-flutter pub get
-flutter run -d chrome --web-port=7357 --dart-define-from-file=.local.flutter.web.json
+cd maestro-mobile && flutter pub get && cd ..
+python3 scripts/run_maestro.py local
 ```
+
+For cloud staging, run `python3 scripts/run_maestro.py cloud-staging` from the
+repository root. For an Android emulator, run
+`python3 scripts/run_maestro.py local --device android` or
+`python3 scripts/run_maestro.py cloud-staging --device android`. The launcher
+checks the selected public config before starting Flutter and generates missing
+local config from a running local stack. In VS Code, open the repository root
+and choose the matching `Maestro Chrome` or `Maestro Android` configuration.
+Before using a local VS Code profile, generate the ignored config with
+`python3 scripts/write_local_flutter_config.py` while local Supabase is up.
 
 Open <http://localhost:7357>. The backend API is <http://127.0.0.1:54321>; Supabase Studio is <http://127.0.0.1:54323>. For local synthetic data, sign in as `ada.teacher@maestro.example` or `ben.teacher@maestro.example` with password `LocalMaestro123!`.
 

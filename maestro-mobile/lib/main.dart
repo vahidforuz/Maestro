@@ -13,14 +13,23 @@ import 'theme/maestro_theme.dart';
 
 Future<void> main() async {
   WidgetsFlutterBinding.ensureInitialized();
-  SupabaseEnvironment.validate();
   if (!SupabaseEnvironment.isConfigured) {
     runApp(const MaterialApp(
         home: Scaffold(
             body: Center(
       child: Text(
-          'Set SUPABASE_URL and SUPABASE_PUBLISHABLE_KEY to start Maestro.'),
+          'Maestro needs SUPABASE_URL and SUPABASE_PUBLISHABLE_KEY. '
+          'From the repository root, run: '
+          'python3 scripts/run_maestro.py local or '
+          'python3 scripts/run_maestro.py cloud-staging.'),
     ))));
+    return;
+  }
+  try {
+    SupabaseEnvironment.validate();
+  } on StateError catch (error) {
+    runApp(MaterialApp(
+        home: Scaffold(body: Center(child: Text(error.message.toString())))));
     return;
   }
   await Supabase.initialize(

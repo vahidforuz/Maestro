@@ -31,7 +31,8 @@ supabase/functions/.env
 
 # IDE and operating system files
 .idea/
-.vscode/
+.vscode/*
+!.vscode/launch.json
 .settings/
 .classpath
 .project

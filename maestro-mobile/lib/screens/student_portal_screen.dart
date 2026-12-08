@@ -5,6 +5,8 @@ import 'package:supabase_flutter/supabase_flutter.dart';
 import '../services/student_portal_service.dart';
 import '../services/messaging_inbox.dart';
 import '../services/messaging_service.dart';
+import '../services/invoice_service.dart';
+import 'invoice_panel.dart';
 import '../theme/maestro_theme.dart';
 import 'messages_screen.dart';
 import '../widgets/maestro_card.dart';
@@ -479,6 +481,11 @@ class _StudentPortalScreenState extends State<StudentPortalScreen>
     }
     if (_section == 5) {
       return Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
+        if (_allowed(data, 'viewPayments') || _allowed(data, 'viewBalance'))
+          InvoicePanel(
+              service: InvoiceService(widget.client),
+              teacherId: data['teacherId'] as String,
+              studentId: data['studentId'] as String),
         if (_allowed(data, 'viewBalance'))
           _card(
               'Account balance',

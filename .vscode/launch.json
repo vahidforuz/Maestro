@@ -1,0 +1,51 @@
+{
+  "version": "0.2.0",
+  "configurations": [
+    {
+      "name": "Maestro Chrome (local)",
+      "type": "dart",
+      "request": "launch",
+      "program": "${workspaceFolder}/maestro-mobile/lib/main.dart",
+      "cwd": "${workspaceFolder}/maestro-mobile",
+      "deviceId": "chrome",
+      "toolArgs": [
+        "--web-port=7357",
+        "--dart-define-from-file=.local.flutter.web.json"
+      ]
+    },
+    {
+      "name": "Maestro Chrome (cloud-staging)",
+      "type": "dart",
+      "request": "launch",
+      "program": "${workspaceFolder}/maestro-mobile/lib/main.dart",
+      "cwd": "${workspaceFolder}/maestro-mobile",
+      "deviceId": "chrome",
+      "toolArgs": [
+        "--web-port=7358",
+        "--dart-define-from-file=config/cloud-staging.json"
+      ]
+    },
+    {
+      "name": "Maestro Android (local)",
+      "type": "dart",
+      "request": "launch",
+      "program": "${workspaceFolder}/maestro-mobile/lib/main.dart",
+      "cwd": "${workspaceFolder}/maestro-mobile",
+      "deviceId": "android",
+      "toolArgs": [
+        "--dart-define-from-file=.local.flutter.android.json"
+      ]
+    },
+    {
+      "name": "Maestro Android (cloud-staging)",
+      "type": "dart",
+      "request": "launch",
+      "program": "${workspaceFolder}/maestro-mobile/lib/main.dart",
+      "cwd": "${workspaceFolder}/maestro-mobile",
+      "deviceId": "android",
+      "toolArgs": [
+        "--dart-define-from-file=config/cloud-staging.json"
+      ]
+    }
+  ]
+}

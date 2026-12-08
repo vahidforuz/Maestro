@@ -5,6 +5,8 @@ import 'package:supabase_flutter/supabase_flutter.dart';
 import '../services/messaging_inbox.dart';
 import '../services/messaging_service.dart';
 import '../services/parent_portal_service.dart';
+import '../services/invoice_service.dart';
+import 'invoice_panel.dart';
 import '../theme/maestro_theme.dart';
 import '../widgets/maestro_card.dart';
 import '../widgets/maestro_shell.dart';
@@ -330,6 +332,11 @@ class _ParentPortalScreenState extends State<ParentPortalScreen> {
       totals[currency] = (totals[currency] ?? 0) + amount(row['balance']);
     }
     return ListView(padding: const EdgeInsets.all(16), children: [
+      if (visible.isNotEmpty)
+        InvoicePanel(
+            key: ValueKey('parent-invoices-$selectedStudent'),
+            service: InvoiceService(widget.client),
+            studentId: selectedStudent),
       if (studentNames.isNotEmpty)
         DropdownButtonFormField<String?>(
             key: ValueKey('payments-child-$selectedStudent'),

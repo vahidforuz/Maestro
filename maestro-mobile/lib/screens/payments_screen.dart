@@ -1,15 +1,18 @@
 import 'package:flutter/material.dart';
 import 'package:intl/intl.dart';
+import 'package:supabase_flutter/supabase_flutter.dart';
 
 import '../models/payment.dart';
 import '../models/student.dart';
 import '../models/teacher.dart';
 import '../services/maestro_data_source.dart';
 import '../services/studio_metrics.dart';
+import '../services/invoice_service.dart';
 import '../theme/maestro_theme.dart';
 import '../widgets/async_state.dart';
 import '../widgets/maestro_card.dart';
 import '../widgets/section_header.dart';
+import 'invoice_panel.dart';
 
 class PaymentsScreen extends StatefulWidget {
   const PaymentsScreen({
@@ -30,6 +33,7 @@ class _PaymentsScreenState extends State<PaymentsScreen> {
   int _month = DateTime.now().month;
   int _year = DateTime.now().year;
   String _query = '';
+  bool _showInvoices = false;
 
   @override
   void initState() {
@@ -57,6 +61,24 @@ class _PaymentsScreenState extends State<PaymentsScreen> {
 
   Widget _content(_PaymentsData data) {
     final students = visibleStudentsForTeacher(data.students, widget.teacher);
+    if (_showInvoices) {
+      return Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
+        SectionHeader(
+            title: 'Invoices',
+            subtitle: 'Invoice history and drafts',
+            trailing: TextButton(
+                onPressed: () => setState(() => _showInvoices = false),
+                child: const Text('Payments'))),
+        Expanded(
+            child: SingleChildScrollView(
+                child: InvoicePanel(
+                    service: InvoiceService(Supabase.instance.client),
+                    students: students,
+                    currency: widget.teacher.currency,
+                    onRecordPayment: () => _showAddPaymentDialog(students),
+                    teacher: true))),
+      ]);
+    }
     final payments =
         visiblePaymentsForTeacher(data.payments, data.students, widget.teacher)
             .where((payment) {
@@ -86,6 +108,12 @@ class _PaymentsScreenState extends State<PaymentsScreen> {
             label: const Text('Add Payment'),
           ),
         ),
+        Align(
+            alignment: Alignment.centerLeft,
+            child: TextButton.icon(
+                onPressed: () => setState(() => _showInvoices = true),
+                icon: const Icon(Icons.receipt_long_outlined),
+                label: const Text('Invoices'))),
         const SizedBox(height: 14),
         Wrap(
           spacing: 10,
@@ -252,8 +280,9 @@ class _PaymentDialogState extends State<_PaymentDialog> {
               trailing: const Icon(Icons.calendar_month),
               onTap: _pickDate,
             ),
-            if (_error != null) Text(_error!,
-              style: TextStyle(color: Theme.of(context).colorScheme.error)),
+            if (_error != null)
+              Text(_error!,
+                  style: TextStyle(color: Theme.of(context).colorScheme.error)),
           ],
         ),
       ),
@@ -283,7 +312,10 @@ class _PaymentDialogState extends State<_PaymentDialog> {
       setState(() => _error = 'Amount must be a number.');
       return;
     }
-    setState(() { _saving = true; _error = null; });
+    setState(() {
+      _saving = true;
+      _error = null;
+    });
     try {
       await widget.api.createPayment(_student.id, {
         'amount': amount,
