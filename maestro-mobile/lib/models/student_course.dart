@@ -8,6 +8,7 @@ class StudentCourse {
     this.date,
     this.hour,
     this.durationMinutes,
+    this.seriesId,
     required this.price,
     required this.status,
     required this.assignment,
@@ -22,6 +23,7 @@ class StudentCourse {
   final DateTime? date;
   final String? hour;
   final int? durationMinutes;
+  final String? seriesId;
   final double price;
   final String status;
   final String assignment;
@@ -37,6 +39,7 @@ class StudentCourse {
       date: _parseDate(json['date']),
       hour: json['hour']?.toString(),
       durationMinutes: json['durationMinutes'] as int?,
+      seriesId: json['seriesId'] as String?,
       price: (json['price'] as num?)?.toDouble() ?? 0,
       status: json['status'] as String? ?? 'NOTHING',
       assignment: json['assignment'] as String? ?? '',

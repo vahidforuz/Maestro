@@ -8,6 +8,7 @@ import '../models/student_course.dart';
 import '../models/student_project.dart';
 import '../models/teacher.dart';
 import '../services/maestro_data_source.dart';
+import '../services/lesson_reschedule_data_source.dart';
 import '../services/calendar_availability_data_source.dart';
 import '../services/studio_metrics.dart';
 import '../theme/maestro_theme.dart';
@@ -54,12 +55,16 @@ class _CalendarScreenState extends State<CalendarScreen> {
   Future<List<AvailabilityPeriod>>? _availabilityFuture;
   Future<List<TimeBlock>>? _blocksFuture;
   String _query = '';
+  List<AvailabilityPeriod> _dragPeriods = const [];
+  List<TimeBlock> _dragBlocks = const [];
+  bool _dragConstraintsLoaded = false;
 
   @override
   void initState() {
     super.initState();
     _future = widget.api.fetchStudents();
     _loadAvailability();
+    _loadDragConstraints();
   }
 
   @override
@@ -96,7 +101,8 @@ class _CalendarScreenState extends State<CalendarScreen> {
       return _availabilityContent(students);
     }
     final visible = visibleStudentsForTeacher(students, widget.teacher);
-    final events = _filteredEvents(_eventsForStudents(visible));
+    final allEvents = _eventsForStudents(visible);
+    final events = _filteredEvents(allEvents);
     final visibleEvents = events.where(_isInVisiblePeriod).toList();
 
     return LayoutBuilder(
@@ -163,10 +169,16 @@ class _CalendarScreenState extends State<CalendarScreen> {
                             view: _view,
                             selectedDate: _selectedDate,
                             events: visibleEvents,
+                            conflictEvents: allEvents,
                             lessonDurationMinutes:
                                 widget.teacher.defaultLessonDuration,
                             onSelectDate: _selectCalendarDate,
                             onOpenEvent: _showEventDetails,
+                            onReschedule: _reschedule,
+                            dragPeriods: _dragPeriods,
+                            dragBlocks: _dragBlocks,
+                            dragReady: _dragConstraintsLoaded &&
+                                widget.api is LessonRescheduleDataSource,
                           ),
                         ),
                       ],
@@ -175,10 +187,16 @@ class _CalendarScreenState extends State<CalendarScreen> {
                       view: _view,
                       selectedDate: _selectedDate,
                       events: visibleEvents,
+                      conflictEvents: allEvents,
                       lessonDurationMinutes:
                           widget.teacher.defaultLessonDuration,
                       onSelectDate: _selectCalendarDate,
                       onOpenEvent: _showEventDetails,
+                      onReschedule: _reschedule,
+                      dragPeriods: _dragPeriods,
+                      dragBlocks: _dragBlocks,
+                      dragReady: _dragConstraintsLoaded &&
+                          widget.api is LessonRescheduleDataSource,
                     ),
             ),
           ],
@@ -192,6 +210,101 @@ class _CalendarScreenState extends State<CalendarScreen> {
       _future = widget.api.fetchStudents();
       _loadAvailability();
     });
+    _loadDragConstraints();
+  }
+
+  Future<void> _loadDragConstraints() async {
+    if (widget.api is! CalendarAvailabilityDataSource ||
+        widget.api is! LessonRescheduleDataSource) {
+      return;
+    }
+    final source = widget.api as CalendarAvailabilityDataSource;
+    final from = _startOfWeek(_selectedDate);
+    final through = _addCalendarDays(from, 6);
+    setState(() => _dragConstraintsLoaded = false);
+    try {
+      final periods = await source.fetchAvailability(from, through);
+      final blocks = await source.fetchTimeBlocks(from, through);
+      if (!mounted || !_isSameDay(from, _startOfWeek(_selectedDate))) return;
+      setState(() {
+        _dragPeriods = periods;
+        _dragBlocks = blocks;
+        _dragConstraintsLoaded = true;
+      });
+    } catch (_) {
+      if (mounted) setState(() => _dragConstraintsLoaded = false);
+    }
+  }
+
+  Future<void> _reschedule(_LessonEvent event, DateTime proposed) async {
+    if (widget.api is! LessonRescheduleDataSource) return;
+    var future = false;
+    final confirmed = await showDialog<bool>(
+      context: context,
+      builder: (context) => StatefulBuilder(
+        builder: (context, update) => AlertDialog(
+          title: const Text('Move lesson?'),
+          content: SizedBox(
+            width: 380,
+            child: Column(
+                mainAxisSize: MainAxisSize.min,
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  Text(event.studentName,
+                      style: const TextStyle(fontWeight: FontWeight.w800)),
+                  const SizedBox(height: 8),
+                  Text('Original: ${DateFormat.yMMMd().format(event.start)} '
+                      '${event.timeRange}'),
+                  Text('New: ${DateFormat.yMMMd().format(proposed)} '
+                      '${DateFormat.Hm().format(proposed)}–'
+                      '${DateFormat.Hm().format(proposed.add(Duration(minutes: event.durationMinutes)))}'),
+                  Text('Duration: ${event.durationMinutes} minutes'),
+                  Text('Timezone: ${widget.teacher.timezone}'),
+                  if (event.recurring) ...[
+                    const SizedBox(height: 12),
+                    SegmentedButton<bool>(
+                      selected: {future},
+                      onSelectionChanged: (value) =>
+                          update(() => future = value.first),
+                      segments: const [
+                        ButtonSegment(
+                            value: false, label: Text('Only this lesson')),
+                        ButtonSegment(
+                            value: true, label: Text('This and future')),
+                      ],
+                    ),
+                  ],
+                ]),
+          ),
+          actions: [
+            TextButton(
+                onPressed: () => Navigator.pop(context),
+                child: const Text('Cancel')),
+            FilledButton(
+                onPressed: () => Navigator.pop(context, future),
+                child: const Text('Confirm')),
+          ],
+        ),
+      ),
+    );
+    if (confirmed == null || !mounted) return;
+    try {
+      final count = await (widget.api as LessonRescheduleDataSource)
+          .rescheduleLesson(
+              lessonId: event.courseId,
+              newStart: proposed,
+              futureOccurrences: confirmed);
+      if (!mounted) return;
+      _refresh();
+      ScaffoldMessenger.of(context).showSnackBar(SnackBar(
+        content: Text('$count lesson${count == 1 ? '' : 's'} moved.'),
+      ));
+    } catch (error) {
+      if (!mounted) return;
+      ScaffoldMessenger.of(context).showSnackBar(SnackBar(
+        content: Text('Could not move lesson: $error'),
+      ));
+    }
   }
 
   void _loadAvailability() {
@@ -471,6 +584,7 @@ class _CalendarScreenState extends State<CalendarScreen> {
         _view = _CalendarView.day;
       }
     });
+    _loadDragConstraints();
   }
 
   void _previous() {
@@ -487,6 +601,7 @@ class _CalendarScreenState extends State<CalendarScreen> {
           DateTime(_selectedDate.year, _selectedDate.month - 1, 1),
       };
     });
+    _loadDragConstraints();
   }
 
   void _today() {
@@ -495,6 +610,7 @@ class _CalendarScreenState extends State<CalendarScreen> {
       _future = widget.api.fetchStudents();
       _loadAvailability();
     });
+    _loadDragConstraints();
   }
 
   void _next() {
@@ -511,6 +627,7 @@ class _CalendarScreenState extends State<CalendarScreen> {
           DateTime(_selectedDate.year, _selectedDate.month + 1, 1),
       };
     });
+    _loadDragConstraints();
   }
 
   List<_LessonEvent> _eventsForStudents(List<Student> students) {
@@ -1464,17 +1581,27 @@ class _CalendarBody extends StatelessWidget {
     required this.view,
     required this.selectedDate,
     required this.events,
+    required this.conflictEvents,
     required this.lessonDurationMinutes,
     required this.onSelectDate,
     required this.onOpenEvent,
+    required this.onReschedule,
+    required this.dragPeriods,
+    required this.dragBlocks,
+    required this.dragReady,
   });
 
   final _CalendarView view;
   final DateTime selectedDate;
   final List<_LessonEvent> events;
+  final List<_LessonEvent> conflictEvents;
   final int lessonDurationMinutes;
   final ValueChanged<DateTime> onSelectDate;
   final ValueChanged<_LessonEvent> onOpenEvent;
+  final void Function(_LessonEvent, DateTime) onReschedule;
+  final List<AvailabilityPeriod> dragPeriods;
+  final List<TimeBlock> dragBlocks;
+  final bool dragReady;
 
   @override
   Widget build(BuildContext context) {
@@ -1482,14 +1609,24 @@ class _CalendarBody extends StatelessWidget {
       _CalendarView.day => _DayView(
           selectedDate: selectedDate,
           events: events,
+          conflictEvents: conflictEvents,
           lessonDurationMinutes: lessonDurationMinutes,
           onOpenEvent: onOpenEvent,
+          onReschedule: onReschedule,
+          dragPeriods: dragPeriods,
+          dragBlocks: dragBlocks,
+          dragReady: dragReady,
         ),
       _CalendarView.week => _WeekView(
           selectedDate: selectedDate,
           events: events,
+          conflictEvents: conflictEvents,
           lessonDurationMinutes: lessonDurationMinutes,
           onOpenEvent: onOpenEvent,
+          onReschedule: onReschedule,
+          dragPeriods: dragPeriods,
+          dragBlocks: dragBlocks,
+          dragReady: dragReady,
         ),
       _CalendarView.month => _MonthView(
           selectedDate: selectedDate,
@@ -1505,14 +1642,24 @@ class _DayView extends StatelessWidget {
   const _DayView({
     required this.selectedDate,
     required this.events,
+    required this.conflictEvents,
     required this.lessonDurationMinutes,
     required this.onOpenEvent,
+    required this.onReschedule,
+    required this.dragPeriods,
+    required this.dragBlocks,
+    required this.dragReady,
   });
 
   final DateTime selectedDate;
   final List<_LessonEvent> events;
+  final List<_LessonEvent> conflictEvents;
   final int lessonDurationMinutes;
   final ValueChanged<_LessonEvent> onOpenEvent;
+  final void Function(_LessonEvent, DateTime) onReschedule;
+  final List<AvailabilityPeriod> dragPeriods;
+  final List<TimeBlock> dragBlocks;
+  final bool dragReady;
 
   @override
   Widget build(BuildContext context) {
@@ -1529,16 +1676,19 @@ class _DayView extends StatelessWidget {
           ),
           const SizedBox(height: 12),
           Expanded(
-            child: events.isEmpty
-                ? const _EmptyPeriod()
-                : SingleChildScrollView(
-                    child: _Timeline(
-                      days: [selectedDate],
-                      events: events,
-                      lessonDurationMinutes: lessonDurationMinutes,
-                      onOpenEvent: onOpenEvent,
-                    ),
-                  ),
+            child: SingleChildScrollView(
+              child: _Timeline(
+                days: [selectedDate],
+                events: events,
+                conflictEvents: conflictEvents,
+                lessonDurationMinutes: lessonDurationMinutes,
+                onOpenEvent: onOpenEvent,
+                onReschedule: onReschedule,
+                dragPeriods: dragPeriods,
+                dragBlocks: dragBlocks,
+                dragReady: dragReady,
+              ),
+            ),
           ),
         ],
       ),
@@ -1550,14 +1700,24 @@ class _WeekView extends StatelessWidget {
   const _WeekView({
     required this.selectedDate,
     required this.events,
+    required this.conflictEvents,
     required this.lessonDurationMinutes,
     required this.onOpenEvent,
+    required this.onReschedule,
+    required this.dragPeriods,
+    required this.dragBlocks,
+    required this.dragReady,
   });
 
   final DateTime selectedDate;
   final List<_LessonEvent> events;
+  final List<_LessonEvent> conflictEvents;
   final int lessonDurationMinutes;
   final ValueChanged<_LessonEvent> onOpenEvent;
+  final void Function(_LessonEvent, DateTime) onReschedule;
+  final List<AvailabilityPeriod> dragPeriods;
+  final List<TimeBlock> dragBlocks;
+  final bool dragReady;
 
   @override
   Widget build(BuildContext context) {
@@ -1566,38 +1726,67 @@ class _WeekView extends StatelessWidget {
       (index) => _addCalendarDays(_startOfWeek(selectedDate), index),
     );
     return MaestroCard(
-      child: events.isEmpty
-          ? const _EmptyPeriod()
-          : SingleChildScrollView(
-              scrollDirection: Axis.horizontal,
-              child: SizedBox(
-                width: 980,
-                child: SingleChildScrollView(
-                  child: _Timeline(
-                    days: days,
-                    events: events,
-                    lessonDurationMinutes: lessonDurationMinutes,
-                    onOpenEvent: onOpenEvent,
-                  ),
-                ),
-              ),
+      child: SingleChildScrollView(
+        scrollDirection: Axis.horizontal,
+        child: SizedBox(
+          width: 980,
+          child: SingleChildScrollView(
+            child: _Timeline(
+              days: days,
+              events: events,
+              conflictEvents: conflictEvents,
+              lessonDurationMinutes: lessonDurationMinutes,
+              onOpenEvent: onOpenEvent,
+              onReschedule: onReschedule,
+              dragPeriods: dragPeriods,
+              dragBlocks: dragBlocks,
+              dragReady: dragReady,
             ),
+          ),
+        ),
+      ),
     );
   }
 }
 
-class _Timeline extends StatelessWidget {
+class _Timeline extends StatefulWidget {
   const _Timeline({
     required this.days,
     required this.events,
+    required this.conflictEvents,
     required this.lessonDurationMinutes,
     required this.onOpenEvent,
+    required this.onReschedule,
+    required this.dragPeriods,
+    required this.dragBlocks,
+    required this.dragReady,
   });
 
   final List<DateTime> days;
   final List<_LessonEvent> events;
+  final List<_LessonEvent> conflictEvents;
   final int lessonDurationMinutes;
   final ValueChanged<_LessonEvent> onOpenEvent;
+  final void Function(_LessonEvent, DateTime) onReschedule;
+  final List<AvailabilityPeriod> dragPeriods;
+  final List<TimeBlock> dragBlocks;
+  final bool dragReady;
+
+  @override
+  State<_Timeline> createState() => _TimelineState();
+}
+
+class _DropPreview {
+  const _DropPreview(this.event, this.start, this.valid);
+  final _LessonEvent event;
+  final DateTime start;
+  final bool valid;
+}
+
+class _TimelineState extends State<_Timeline> {
+  final _timelineKey = GlobalKey();
+  _DropPreview? _preview;
+  double _grabDy = 0;
 
   static const double _hourHeight = 78;
   static const double _headerHeight = 46;
@@ -1608,101 +1797,269 @@ class _Timeline extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     const totalHeight = _headerHeight + (_endHour - _startHour) * _hourHeight;
-    final dayWidth = days.length == 1 ? 560.0 : 126.0;
+    final dayWidth = widget.days.length == 1
+        ? (MediaQuery.sizeOf(context).width - 120).clamp(220.0, 560.0)
+        : 126.0;
     final now = DateTime.now();
-    return SizedBox(
-      height: totalHeight,
-      child: Row(
-        crossAxisAlignment: CrossAxisAlignment.start,
-        children: [
-          SizedBox(
-            width: _timeColumnWidth,
-            child: Stack(
-              children: [
-                for (var hour = _startHour; hour <= _endHour; hour++)
-                  Positioned(
-                    top: _headerHeight + (hour - _startHour) * _hourHeight - 8,
-                    right: 8,
-                    child: Text(
-                      '${hour.toString().padLeft(2, '0')}:00',
-                      style: const TextStyle(
-                        color: MaestroColors.muted,
-                        fontSize: 12,
-                        fontWeight: FontWeight.w700,
-                      ),
-                    ),
-                  ),
-              ],
-            ),
-          ),
-          for (final day in days)
+    return DragTarget<_LessonEvent>(
+      onMove: (details) {
+        _autoScroll(details.offset);
+        final next = _previewAt(details.data, details.offset, dayWidth);
+        if (next != null) setState(() => _preview = next);
+      },
+      onLeave: (_) => setState(() => _preview = null),
+      onAcceptWithDetails: (details) {
+        final next = _previewAt(details.data, details.offset, dayWidth);
+        setState(() => _preview = null);
+        if (next != null && next.valid) {
+          widget.onReschedule(next.event, next.start);
+        }
+      },
+      builder: (context, _, __) => SizedBox(
+        key: _timelineKey,
+        height: totalHeight,
+        child: Row(
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: [
             SizedBox(
-              width: dayWidth,
+              width: _timeColumnWidth,
               child: Stack(
                 children: [
-                  Positioned.fill(
-                    child: DecoratedBox(
-                      decoration: const BoxDecoration(
-                        border: Border(
-                          left: BorderSide(color: MaestroColors.border),
+                  for (var hour = _startHour; hour <= _endHour; hour++)
+                    Positioned(
+                      top:
+                          _headerHeight + (hour - _startHour) * _hourHeight - 8,
+                      right: 8,
+                      child: Text(
+                        '${hour.toString().padLeft(2, '0')}:00',
+                        style: const TextStyle(
+                          color: MaestroColors.muted,
+                          fontSize: 12,
+                          fontWeight: FontWeight.w700,
                         ),
                       ),
-                      child: Column(
-                        children: [
-                          _DayHeader(day: day),
-                          for (var hour = _startHour; hour < _endHour; hour++)
-                            const SizedBox(
-                              height: _hourHeight,
-                              child: DecoratedBox(
-                                decoration: BoxDecoration(
-                                  border: Border(
-                                    top:
-                                        BorderSide(color: MaestroColors.border),
-                                  ),
-                                ),
-                              ),
-                            ),
-                        ],
-                      ),
-                    ),
-                  ),
-                  if (_isSameDay(now, day) &&
-                      now.hour >= _startHour &&
-                      now.hour < _endHour)
-                    Positioned(
-                      top: _headerHeight +
-                          ((now.hour + now.minute / 60) - _startHour) *
-                              _hourHeight,
-                      left: 0,
-                      right: 0,
-                      child: Container(height: 2, color: MaestroColors.primary),
-                    ),
-                  for (final event in events.where((event) =>
-                      _isSameDay(event.start, day) &&
-                      event.start.hour >= _startHour &&
-                      event.start.hour < _endHour))
-                    Positioned(
-                      top: _headerHeight +
-                          ((event.start.hour + event.start.minute / 60) -
-                                  _startHour) *
-                              _hourHeight +
-                          3,
-                      left: 6,
-                      right: 6,
-                      height: _eventHeight(event.durationMinutes),
-                      child: _EventCard(event: event, onTap: onOpenEvent),
                     ),
                 ],
               ),
             ),
-        ],
+            for (final day in widget.days)
+              SizedBox(
+                width: dayWidth,
+                child: Stack(
+                  children: [
+                    Positioned.fill(
+                      child: DecoratedBox(
+                        decoration: const BoxDecoration(
+                          border: Border(
+                            left: BorderSide(color: MaestroColors.border),
+                          ),
+                        ),
+                        child: Column(
+                          children: [
+                            _DayHeader(day: day),
+                            for (var hour = _startHour; hour < _endHour; hour++)
+                              const SizedBox(
+                                height: _hourHeight,
+                                child: DecoratedBox(
+                                  decoration: BoxDecoration(
+                                    border: Border(
+                                      top: BorderSide(
+                                          color: MaestroColors.border),
+                                    ),
+                                  ),
+                                ),
+                              ),
+                          ],
+                        ),
+                      ),
+                    ),
+                    if (_isSameDay(now, day) &&
+                        now.hour >= _startHour &&
+                        now.hour < _endHour)
+                      Positioned(
+                        top: _headerHeight +
+                            ((now.hour + now.minute / 60) - _startHour) *
+                                _hourHeight,
+                        left: 0,
+                        right: 0,
+                        child:
+                            Container(height: 2, color: MaestroColors.primary),
+                      ),
+                    for (final event in widget.events.where((event) =>
+                        _isSameDay(event.start, day) &&
+                        event.start.hour >= _startHour &&
+                        event.start.hour < _endHour))
+                      Positioned(
+                        top: _headerHeight +
+                            ((event.start.hour + event.start.minute / 60) -
+                                    _startHour) *
+                                _hourHeight +
+                            3,
+                        left: 6,
+                        right: 6,
+                        height: _eventHeight(event.durationMinutes),
+                        child: _draggableCard(event, dayWidth),
+                      ),
+                    if (_preview case final preview?
+                        when _isSameDay(preview.start, day))
+                      Positioned(
+                        top: _headerHeight +
+                            ((preview.start.hour + preview.start.minute / 60) -
+                                    _startHour) *
+                                _hourHeight +
+                            3,
+                        left: 6,
+                        right: 6,
+                        height: _eventHeight(preview.event.durationMinutes),
+                        child: IgnorePointer(
+                            child: Container(
+                          key: const ValueKey('lesson-drop-preview'),
+                          padding: const EdgeInsets.all(5),
+                          decoration: BoxDecoration(
+                            color: preview.valid
+                                ? const Color(0xCCDDF4E4)
+                                : const Color(0xCCF9DCDD),
+                            border: Border.all(
+                                color:
+                                    preview.valid ? Colors.green : Colors.red,
+                                width: 2),
+                            borderRadius: BorderRadius.circular(8),
+                          ),
+                          child: Text(
+                            '${preview.valid ? 'Available' : 'Unavailable'}  '
+                            '${DateFormat.Hm().format(preview.start)}–'
+                            '${DateFormat.Hm().format(preview.start.add(Duration(minutes: preview.event.durationMinutes)))}',
+                            maxLines: 2,
+                            overflow: TextOverflow.ellipsis,
+                            style: const TextStyle(
+                                fontSize: 11, fontWeight: FontWeight.w800),
+                          ),
+                        )),
+                      ),
+                  ],
+                ),
+              ),
+          ],
+        ),
       ),
     );
   }
 
+  Widget _draggableCard(_LessonEvent event, double dayWidth) {
+    final card = _EventCard(event: event, onTap: widget.onOpenEvent);
+    final movable = widget.dragReady &&
+        event.course.hour != null &&
+        event.course.status.toUpperCase() == 'NOTHING';
+    if (!movable) return card;
+    final feedback = Material(
+      key: const ValueKey('lesson-drag-feedback'),
+      color: Colors.transparent,
+      child: SizedBox(
+          width: dayWidth - 12,
+          height: _eventHeight(event.durationMinutes),
+          child: card),
+    );
+    final mouse = switch (Theme.of(context).platform) {
+      TargetPlatform.android || TargetPlatform.iOS => false,
+      _ => true,
+    };
+    final draggable = mouse
+        ? Draggable<_LessonEvent>(
+            data: event,
+            feedback: feedback,
+            childWhenDragging: Opacity(opacity: 0.35, child: card),
+            onDragEnd: (_) => setState(() => _preview = null),
+            child: card,
+          )
+        : LongPressDraggable<_LessonEvent>(
+            data: event,
+            feedback: feedback,
+            childWhenDragging: Opacity(opacity: 0.35, child: card),
+            onDragEnd: (_) => setState(() => _preview = null),
+            child: card,
+          );
+    return MouseRegion(
+      cursor: SystemMouseCursors.grab,
+      child: Listener(
+        onPointerDown: (event) => _grabDy = event.localPosition.dy,
+        child: draggable,
+      ),
+    );
+  }
+
+  _DropPreview? _previewAt(_LessonEvent event, Offset global, double dayWidth) {
+    final box = _timelineKey.currentContext?.findRenderObject() as RenderBox?;
+    if (box == null) return null;
+    final local = box.globalToLocal(global);
+    final dayIndex = ((local.dx - _timeColumnWidth) / dayWidth).floor();
+    if (dayIndex < 0 || dayIndex >= widget.days.length) return null;
+    final rawMinute = _startHour * 60 +
+        ((local.dy - _grabDy - 3 - _headerHeight) / _hourHeight * 60).round();
+    final minute = ((rawMinute / 15).round() * 15)
+        .clamp(_startHour * 60, _endHour * 60 - 15);
+    final day = widget.days[dayIndex];
+    final start =
+        DateTime(day.year, day.month, day.day, minute ~/ 60, minute % 60);
+    return _DropPreview(event, start, _valid(event, start));
+  }
+
+  bool _valid(_LessonEvent event, DateTime start) {
+    final minute = start.hour * 60 + start.minute;
+    if (!widget.dragReady ||
+        minute + event.durationMinutes > _endHour * 60 ||
+        _isSameDay(start, event.start) &&
+            start.hour == event.start.hour &&
+            start.minute == event.start.minute) {
+      return false;
+    }
+    final busy = <BusyPeriod>[
+      for (final other in widget.conflictEvents)
+        if (other.courseId != event.courseId &&
+            other.course.status != 'CANCELED' &&
+            _isSameDay(other.start, start))
+          BusyPeriod(
+              date: start,
+              startMinute: other.start.hour * 60 + other.start.minute,
+              endMinute: other.start.hour * 60 +
+                  other.start.minute +
+                  other.durationMinutes),
+      for (final block in widget.dragBlocks)
+        for (final occurrence in block.occurrences(start, start))
+          if (occurrence.slice(start) case final slice?) slice,
+    ];
+    return const AvailabilityCalculator()
+        .slotStarts(
+          start,
+          event.durationMinutes,
+          widget.dragPeriods,
+          busy,
+        )
+        .contains(minute);
+  }
+
+  void _autoScroll(Offset global) {
+    for (final axis in [Axis.vertical, Axis.horizontal]) {
+      final scrollable = Scrollable.maybeOf(context, axis: axis);
+      if (scrollable == null) continue;
+      final box = scrollable.context.findRenderObject() as RenderBox?;
+      if (box == null) continue;
+      final local = box.globalToLocal(global);
+      final position = scrollable.position;
+      final coordinate = axis == Axis.vertical ? local.dy : local.dx;
+      final delta = coordinate < 48
+          ? -14.0
+          : coordinate > position.viewportDimension - 48
+              ? 14.0
+              : 0.0;
+      if (delta == 0) continue;
+      position.jumpTo((position.pixels + delta)
+          .clamp(position.minScrollExtent, position.maxScrollExtent));
+    }
+  }
+
   double _eventHeight(int duration) {
     final minutes = duration <= 0 ? 45 : duration;
-    return (minutes / 60 * _hourHeight).clamp(48, 120).toDouble();
+    return (minutes / 60 * _hourHeight - 4).clamp(20, 1000).toDouble();
   }
 }
 
@@ -2015,63 +2372,74 @@ class _EventCard extends StatelessWidget {
   Widget build(BuildContext context) {
     final tone = _statusTone(event.statusLabel);
     return Material(
+      key: ValueKey('calendar-lesson-${event.courseId}'),
       color: _statusColor(tone).$1,
       borderRadius: BorderRadius.circular(8),
       child: InkWell(
         onTap: () => onTap(event),
         borderRadius: BorderRadius.circular(8),
         child: Container(
-          padding: const EdgeInsets.all(8),
+          padding: const EdgeInsets.symmetric(horizontal: 5, vertical: 2),
           decoration: BoxDecoration(
             borderRadius: BorderRadius.circular(8),
             border: Border.all(color: _statusColor(tone).$2),
           ),
-          child: DefaultTextStyle(
-            style: const TextStyle(color: MaestroColors.text, fontSize: 12),
-            child: Column(
-              crossAxisAlignment: CrossAxisAlignment.start,
-              children: [
-                Text(
-                  event.studentName,
-                  maxLines: 1,
-                  overflow: TextOverflow.ellipsis,
-                  style: const TextStyle(fontWeight: FontWeight.w900),
-                ),
-                Text(
-                  '${event.instrumentLabel} • ${event.courseLabel}',
-                  maxLines: 1,
-                  overflow: TextOverflow.ellipsis,
-                ),
-                Text(
-                  event.timeRange,
-                  maxLines: 1,
-                  overflow: TextOverflow.ellipsis,
-                  style: const TextStyle(fontWeight: FontWeight.w700),
-                ),
-                Text(
-                  event.statusLabel,
-                  maxLines: 1,
-                  overflow: TextOverflow.ellipsis,
-                  style: TextStyle(
-                    color: _statusColor(tone).$2,
-                    fontWeight: FontWeight.w900,
-                    fontSize: 10,
-                  ),
-                ),
-                if (event.pendingReviewCount > 0)
+          child: LayoutBuilder(builder: (context, bounds) {
+            final tiny = bounds.maxHeight < 24;
+            final compact = bounds.maxHeight < 46;
+            final roomy = bounds.maxHeight >= 82;
+            return DefaultTextStyle(
+              style: const TextStyle(
+                  color: MaestroColors.text, fontSize: 11, height: 1.1),
+              child: Column(
+                mainAxisSize: MainAxisSize.min,
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
                   Text(
-                    '${event.pendingReviewCount} reviews pending',
+                    event.studentName,
                     maxLines: 1,
                     overflow: TextOverflow.ellipsis,
-                    style: const TextStyle(
-                      color: MaestroColors.warningText,
-                      fontWeight: FontWeight.w900,
-                      fontSize: 10,
-                    ),
+                    style: const TextStyle(fontWeight: FontWeight.w900),
                   ),
-              ],
-            ),
-          ),
+                  if (roomy)
+                    Text(
+                      '${event.instrumentLabel} • ${event.courseLabel}',
+                      maxLines: 1,
+                      overflow: TextOverflow.ellipsis,
+                    ),
+                  if (!tiny)
+                    Text(
+                      event.timeRange,
+                      maxLines: 1,
+                      overflow: TextOverflow.ellipsis,
+                      style: const TextStyle(fontWeight: FontWeight.w700),
+                    ),
+                  if (!compact)
+                    Text(
+                      event.statusLabel,
+                      maxLines: 1,
+                      overflow: TextOverflow.ellipsis,
+                      style: TextStyle(
+                        color: _statusColor(tone).$2,
+                        fontWeight: FontWeight.w900,
+                        fontSize: 10,
+                      ),
+                    ),
+                  if (roomy && event.pendingReviewCount > 0)
+                    Text(
+                      '${event.pendingReviewCount} reviews pending',
+                      maxLines: 1,
+                      overflow: TextOverflow.ellipsis,
+                      style: const TextStyle(
+                        color: MaestroColors.warningText,
+                        fontWeight: FontWeight.w900,
+                        fontSize: 10,
+                      ),
+                    ),
+                ],
+              ),
+            );
+          }),
         ),
       ),
     );
@@ -2108,20 +2476,6 @@ class _DetailLine extends StatelessWidget {
   }
 }
 
-class _EmptyPeriod extends StatelessWidget {
-  const _EmptyPeriod();
-
-  @override
-  Widget build(BuildContext context) {
-    return const Center(
-      child: Text(
-        'No lessons scheduled for this period.',
-        style: TextStyle(color: MaestroColors.muted),
-      ),
-    );
-  }
-}
-
 class _LessonEvent {
   const _LessonEvent({
     required this.student,
@@ -2138,6 +2492,12 @@ class _LessonEvent {
   final int courseNumber;
   final DateTime start;
   final int durationMinutes;
+
+  bool get recurring =>
+      course.seriesId != null ||
+      (student.courseDay == _weekdayName(start.weekday) &&
+          parseClock(student.courseHour ?? '') ==
+              start.hour * 60 + start.minute);
 
   int get studentId => student.id;
   int get projectId => project.id;
@@ -2207,6 +2567,16 @@ DateTime _combine(DateTime date, String? hour) {
 
 DateTime _dateOnly(DateTime value) =>
     DateTime(value.year, value.month, value.day);
+
+String _weekdayName(int weekday) => const [
+      'MONDAY',
+      'TUESDAY',
+      'WEDNESDAY',
+      'THURSDAY',
+      'FRIDAY',
+      'SATURDAY',
+      'SUNDAY',
+    ][weekday - 1];
 
 DateTime _addCalendarDays(DateTime value, int days) =>
     DateTime(value.year, value.month, value.day + days);

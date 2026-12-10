@@ -9,10 +9,14 @@ import '../models/calendar_availability.dart';
 import '../models/time_block.dart';
 import 'calendar_availability_data_source.dart';
 import 'maestro_data_source.dart';
+import 'lesson_reschedule_data_source.dart';
 
 /// The production data source. Authorization lives in PostgreSQL RLS/RPCs.
 class SupabaseMaestroDataSource
-    implements MaestroDataSource, CalendarAvailabilityDataSource {
+    implements
+        MaestroDataSource,
+        CalendarAvailabilityDataSource,
+        LessonRescheduleDataSource {
   SupabaseMaestroDataSource(this._client);
 
   final SupabaseClient _client;
@@ -457,7 +461,7 @@ class SupabaseMaestroDataSource
     final lessonRows = await _client
         .from('lessons')
         .select(
-          'id,app_id,project_id,title,day,lesson_date,hour,duration_minutes,price,status,'
+          'id,app_id,project_id,title,day,lesson_date,hour,duration_minutes,series_id,price,status,'
           'assignment,comment,homework_next_lesson,sort_order',
         )
         .eq('student_id', studentUuid)
@@ -520,6 +524,7 @@ class SupabaseMaestroDataSource
           'date': lesson['lesson_date'],
           'hour': _time(lesson['hour']),
           'durationMinutes': lesson['duration_minutes'],
+          'seriesId': lesson['series_id'],
           'price': _number(lesson['price']),
           'status': lesson['status'],
           'assignment': lesson['assignment'],
@@ -702,6 +707,26 @@ class SupabaseMaestroDataSource
       'p_payload': request,
     });
     return fetchStudent(studentId);
+  }
+
+  @override
+  Future<int> rescheduleLesson({
+    required int lessonId,
+    required DateTime newStart,
+    required bool futureOccurrences,
+  }) async {
+    final minute = newStart.hour * 60 + newStart.minute;
+    if (minute % 15 != 0 || newStart.second != 0 || newStart.millisecond != 0) {
+      throw ArgumentError('Choose a 15-minute calendar slot.');
+    }
+    final result =
+        await _client.rpc('maestro_reschedule_standing_lesson', params: {
+      'p_lesson_app_id': lessonId,
+      'p_new_date': _sqlDate(newStart),
+      'p_new_minute': minute,
+      'p_future': futureOccurrences,
+    });
+    return (result as num).toInt();
   }
 
   @override
