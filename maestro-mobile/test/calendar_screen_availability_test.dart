@@ -7,7 +7,40 @@ import 'package:maestro_mobile/models/teacher.dart';
 import 'package:maestro_mobile/screens/calendar_screen.dart';
 import 'package:maestro_mobile/screens/time_block_dialog.dart';
 import 'package:maestro_mobile/services/calendar_availability_data_source.dart';
+import 'package:maestro_mobile/services/booking_service.dart';
 import 'package:maestro_mobile/services/maestro_data_source.dart';
+import 'package:supabase_flutter/supabase_flutter.dart';
+
+class _BookingSettingsSource extends BookingService {
+  _BookingSettingsSource(super.client);
+
+  Map<String, dynamic> settings = {
+    'enabled': false,
+    'allow_booking': true,
+    'allow_rescheduling': true,
+    'allow_cancellation': true,
+    'booking_notice_hours': 24,
+    'rescheduling_notice_hours': 24,
+    'cancellation_notice_hours': 24,
+  };
+
+  @override
+  Future<Map<String, dynamic>> teacherSettings() async => settings;
+
+  @override
+  Future<void> saveTeacherSettings(Map<String, dynamic> value) async {
+    settings = {
+      ...settings,
+      'enabled': value['enabled'],
+      'allow_booking': value['allowBooking'],
+      'allow_rescheduling': value['allowRescheduling'],
+      'allow_cancellation': value['allowCancellation'],
+      'booking_notice_hours': value['bookingNoticeHours'],
+      'rescheduling_notice_hours': value['reschedulingNoticeHours'],
+      'cancellation_notice_hours': value['cancellationNoticeHours'],
+    };
+  }
+}
 
 class _CalendarSource
     implements MaestroDataSource, CalendarAvailabilityDataSource {
@@ -58,6 +91,41 @@ class _CalendarSource
 }
 
 void main() {
+  late SupabaseClient client;
+  setUpAll(() {
+    client = SupabaseClient('https://example.invalid', 'test-key',
+        authOptions: const AuthClientOptions(autoRefreshToken: false));
+  });
+  tearDownAll(() => client.dispose());
+
+  testWidgets('Availability exposes the single global booking configuration',
+      (tester) async {
+    final booking = _BookingSettingsSource(client);
+    await tester.binding.setSurfaceSize(const Size(1280, 900));
+    addTearDown(() => tester.binding.setSurfaceSize(null));
+    await tester.pumpWidget(MaterialApp(
+        home: Scaffold(
+            body: CalendarScreen(
+      api: _CalendarSource(),
+      teacher: const Teacher(id: 1, name: 'Teacher'),
+      bookingService: booking,
+      initialAvailability: true,
+      onOpenStudent: (_) {},
+      onOpenLesson: (_, __) {},
+    ))));
+    await tester.pumpAndSettle();
+    expect(find.text('Student Self-Booking Settings'), findsOneWidget);
+    await tester.tap(find.text('Configure'));
+    await tester.pumpAndSettle();
+    await tester.tap(
+        find.widgetWithText(SwitchListTile, 'Enable for permitted students'));
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('Save'));
+    await tester.pumpAndSettle();
+    expect(booking.settings['enabled'], isTrue);
+    expect(find.text('Enabled for permitted students'), findsOneWidget);
+  });
+
   Finder gridRow(DateTime day, int minute) =>
       find.byKey(ValueKey('availability-grid-${dayNumber(day)}-$minute'));
 

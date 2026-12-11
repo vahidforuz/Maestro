@@ -4,6 +4,7 @@ import 'package:flutter/services.dart';
 import 'package:share_plus/share_plus.dart';
 import 'package:supabase_flutter/supabase_flutter.dart';
 
+import '../services/invitation_delivery.dart';
 import '../services/messaging_service.dart';
 import '../services/parent_portal_service.dart';
 import 'messages_screen.dart';
@@ -52,14 +53,22 @@ class _ParentManagementScreenState extends State<ParentManagementScreen> {
       await action();
       if (mounted) refresh();
     } catch (e) {
-      if (mounted) setState(() => error = '$e');
+      if (mounted) {
+        setState(() => error = switch (e) {
+              StateError e => e.message,
+              InvitationException e => e.message,
+              PostgrestException e => e.message,
+              _ => '$e',
+            });
+      }
     } finally {
       if (mounted) setState(() => busy = false);
     }
   }
 
   Future<void> invite(String parentName, String parentEmail,
-      {String? invitationRelationship}) => run(() async {
+          {String? invitationRelationship}) =>
+      run(() async {
         if (parentName.trim().isEmpty || parentEmail.trim().isEmpty) {
           throw StateError('Enter a parent name and email.');
         }
@@ -249,10 +258,12 @@ class _ParentManagementScreenState extends State<ParentManagementScreen> {
             const SizedBox(height: 12),
             TextField(
                 controller: firstName,
-                decoration: const InputDecoration(
-                    labelText: 'Parent First Name')),
-            TextField(controller: lastName,
-                decoration: const InputDecoration(labelText: 'Parent Last Name')),
+                decoration:
+                    const InputDecoration(labelText: 'Parent First Name')),
+            TextField(
+                controller: lastName,
+                decoration:
+                    const InputDecoration(labelText: 'Parent Last Name')),
             TextField(
                 controller: email,
                 keyboardType: TextInputType.emailAddress,
@@ -261,25 +272,29 @@ class _ParentManagementScreenState extends State<ParentManagementScreen> {
               initialValue: relationship,
               decoration: const InputDecoration(labelText: 'Relationship'),
               items: const ['Mother', 'Father', 'Guardian', 'Other']
-                  .map((value) => DropdownMenuItem(value: value, child: Text(value)))
+                  .map((value) =>
+                      DropdownMenuItem(value: value, child: Text(value)))
                   .toList(),
-              onChanged: (value) => setState(() => relationship = value ?? 'Other'),
+              onChanged: (value) =>
+                  setState(() => relationship = value ?? 'Other'),
             ),
             const SizedBox(height: 8),
             Align(
                 alignment: Alignment.centerLeft,
                 child: FilledButton.icon(
-                    onPressed:
-                        busy ? null : () {
-                          if (firstName.text.trim().isEmpty ||
-                              lastName.text.trim().isEmpty) {
-                            setState(() => error =
-                                'Enter the parent first and last name.');
-                            return;
-                          }
-                          invite('${firstName.text.trim()} ${lastName.text.trim()}',
-                              email.text);
-                        },
+                    onPressed: busy
+                        ? null
+                        : () {
+                            if (firstName.text.trim().isEmpty ||
+                                lastName.text.trim().isEmpty) {
+                              setState(() => error =
+                                  'Enter the parent first and last name.');
+                              return;
+                            }
+                            invite(
+                                '${firstName.text.trim()} ${lastName.text.trim()}',
+                                email.text);
+                          },
                     icon: const Icon(Icons.mail_outline),
                     label: const Text('Send Invitation'))),
             if (error != null)
@@ -318,12 +333,13 @@ class _ParentManagementScreenState extends State<ParentManagementScreen> {
               const Text(
                   'Activate Student Access before starting a group conversation.'),
             const SizedBox(height: 18),
-            Text('Invitation Status', style: Theme.of(context).textTheme.titleMedium),
+            Text('Invitation Status',
+                style: Theme.of(context).textTheme.titleMedium),
             for (final invitation in invitations)
               ListTile(
                 title: Text(invitation['name'] as String),
-                subtitle:
-                    Text('${invitation['email']} · ${invitation['relationship'] ?? 'Other'} · ${status(invitation)}'),
+                subtitle: Text(
+                    '${invitation['email']} · ${invitation['relationship'] ?? 'Other'} · ${status(invitation)}'),
                 trailing: status(invitation) == 'Accepted'
                     ? null
                     : PopupMenuButton<String>(
@@ -331,7 +347,8 @@ class _ParentManagementScreenState extends State<ParentManagementScreen> {
                           if (value == 'resend') {
                             invite(invitation['name'] as String,
                                 invitation['email'] as String,
-                                invitationRelationship: invitation['relationship'] as String?);
+                                invitationRelationship:
+                                    invitation['relationship'] as String?);
                           }
                           if (value == 'revoke') {
                             run(() => service

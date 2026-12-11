@@ -1,4 +1,5 @@
 import 'package:supabase_flutter/supabase_flutter.dart';
+import 'invitation_delivery.dart';
 
 class ParentPortalService {
   const ParentPortalService(this.client);
@@ -29,8 +30,8 @@ class ParentPortalService {
     return Map<String, dynamic>.from(value as Map);
   }
 
-  Future<Map<String, dynamic>> invite(
-      int studentId, String name, String email, {String relationship = 'Other'}) async {
+  Future<Map<String, dynamic>> invite(int studentId, String name, String email,
+      {String relationship = 'Other'}) async {
     try {
       final response = await client.functions.invoke('send-invitation', body: {
         'kind': 'parent',
@@ -41,17 +42,8 @@ class ParentPortalService {
       });
       return Map<String, dynamic>.from(response.data as Map);
     } on FunctionsHttpException catch (error) {
-      // Kong emits this response before the Edge Function runs when it cannot
-      // resolve the local Edge Runtime container. The checked teacher RPC can
-      // still issue a token for manual delivery. A missing mail configuration
-      // is also known to fail before the function issues its own token.
-      final details = error.details.toString();
-      final gatewayUnavailable =
-          error.status == 503 && details.contains('name resolution failed');
-      final emailUnconfigured = error.status == 400 &&
-          details.contains('Invitation email is not configured.');
-      if (!gatewayUnavailable && !emailUnconfigured) {
-        rethrow;
+      if (!canDeliverInvitationManually(error)) {
+        throw InvitationException(describeInvitationError(error));
       }
       final value = await client.rpc('maestro_invite_parent', params: {
         'p_student_app_id': studentId,

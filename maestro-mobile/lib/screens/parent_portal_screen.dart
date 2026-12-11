@@ -12,6 +12,8 @@ import '../widgets/maestro_card.dart';
 import '../widgets/maestro_shell.dart';
 import '../widgets/dashboard_layout.dart';
 import 'messages_screen.dart';
+import '../services/password_service.dart';
+import 'password_screens.dart';
 
 class ParentPortalScreen extends StatefulWidget {
   const ParentPortalScreen(
@@ -422,9 +424,11 @@ class _ParentPortalScreenState extends State<ParentPortalScreen> {
               trailing: const Icon(Icons.edit_outlined),
               onTap: editEmail),
           ListTile(
-              title: const Text('Reset password'),
+              title: const Text('Change Password'),
+              subtitle: const Text('Security'),
               leading: const Icon(Icons.lock_outline),
-              onTap: resetPassword),
+              onTap: () => showChangePasswordDialog(
+                  context, SupabasePasswordAuth(widget.client))),
           OutlinedButton(
               onPressed: widget.onSignOut, child: const Text('Sign out')),
           if (widget.onSwitchTeacher != null)
@@ -518,23 +522,6 @@ class _ParentPortalScreenState extends State<ParentPortalScreen> {
     }
   }
 
-  Future<void> resetPassword() async {
-    final email = widget.client.auth.currentUser?.email;
-    if (email == null) return;
-    try {
-      await widget.client.auth.resetPasswordForEmail(email);
-      if (mounted) {
-        ScaffoldMessenger.of(context).showSnackBar(
-            const SnackBar(content: Text('Password reset email sent.')));
-      }
-    } catch (e) {
-      if (mounted) {
-        ScaffoldMessenger.of(context).showSnackBar(
-            SnackBar(content: Text('Could not send reset email: $e')));
-      }
-    }
-  }
-
   @override
   Widget build(BuildContext context) =>
       FutureBuilder<List<Map<String, dynamic>>>(
@@ -588,6 +575,8 @@ class _ParentPortalScreenState extends State<ParentPortalScreen> {
                     onProfile: () => setState(() => section = 3),
                     onSettings: () => setState(() => section = 3),
                     onSignOut: widget.onSignOut,
+                    onChangePassword: () => showChangePasswordDialog(
+                        context, SupabasePasswordAuth(widget.client)),
                     destinations: [
                       MaestroDestination('Home', Icons.home_outlined,
                           () => setState(() => section = 0)),

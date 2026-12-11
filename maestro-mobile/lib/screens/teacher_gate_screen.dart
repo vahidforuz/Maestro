@@ -6,6 +6,7 @@ import '../services/maestro_data_source.dart';
 import '../services/teacher_auth.dart';
 import '../widgets/maestro_card.dart';
 import '../widgets/section_header.dart';
+import 'password_screens.dart';
 import 'teacher_registration_screen.dart';
 
 class TeacherGateScreen extends StatefulWidget {
@@ -130,27 +131,17 @@ class _TeacherGateScreenState extends State<TeacherGateScreen> {
 
   Future<void> _signUp() async {
     final registered = await Navigator.of(context).push<bool>(
-      MaterialPageRoute(builder: (_) => TeacherRegistrationScreen(auth: widget.auth)),
+      MaterialPageRoute(
+          builder: (_) => TeacherRegistrationScreen(auth: widget.auth)),
     );
     if (registered == true && mounted) await _restore();
   }
 
   Future<void> _forgotPassword() async {
-    final email = _email.text.trim();
-    if (email.isEmpty) {
-      setState(() => _message = 'Enter your email address first.');
-      return;
-    }
     if (widget.auth is! SupabaseTeacherAuth) return;
-    setState(() => _busy = true);
-    try {
-      await (widget.auth as SupabaseTeacherAuth).resetPassword(email);
-      if (mounted) setState(() => _message = 'Check your email for a password reset link.');
-    } catch (error) {
-      if (mounted) setState(() => _message = '$error');
-    } finally {
-      if (mounted) setState(() => _busy = false);
-    }
+    await showForgotPasswordDialog(
+        context, (widget.auth as SupabaseTeacherAuth).passwords,
+        email: _email.text.trim());
   }
 
   Future<void> _createProfile() async {
@@ -227,7 +218,7 @@ class _TeacherGateScreenState extends State<TeacherGateScreen> {
                             label: const Text('Create Teacher Account')),
                         TextButton(
                             onPressed: _busy ? null : _forgotPassword,
-                            child: const Text('Forgot Password')),
+                            child: const Text('Forgot Password?')),
                       ]),
                     ],
                     if (!_checking && _needsProfile) ...[

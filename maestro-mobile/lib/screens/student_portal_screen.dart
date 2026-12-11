@@ -1,17 +1,23 @@
+import 'dart:async';
+
 import 'package:flutter/material.dart';
 import 'package:intl/intl.dart';
 import 'package:supabase_flutter/supabase_flutter.dart';
 
 import '../services/student_portal_service.dart';
+import '../services/booking_service.dart';
 import '../services/messaging_inbox.dart';
 import '../services/messaging_service.dart';
 import '../services/invoice_service.dart';
 import 'invoice_panel.dart';
 import '../theme/maestro_theme.dart';
 import 'messages_screen.dart';
+import 'student_lessons_screen.dart';
 import '../widgets/maestro_card.dart';
 import '../widgets/maestro_shell.dart';
 import '../widgets/dashboard_layout.dart';
+import '../services/password_service.dart';
+import 'password_screens.dart';
 
 class StudentPortalScreen extends StatefulWidget {
   const StudentPortalScreen(
@@ -21,10 +27,12 @@ class StudentPortalScreen extends StatefulWidget {
       required this.onSwitchTeacher,
       this.onSwitchParent,
       this.service,
+      this.bookingService,
       this.canSwitchTeacher = false});
 
   final SupabaseClient client;
   final StudentPortalService? service;
+  final BookingService? bookingService;
   final VoidCallback onSignOut;
   final VoidCallback onSwitchTeacher;
   final VoidCallback? onSwitchParent;
@@ -44,9 +52,10 @@ class _StudentPortalScreenState extends State<StudentPortalScreen>
   final PageStorageBucket _pageStorage = PageStorageBucket();
   late final MessagingInbox _inbox =
       MessagingInbox(MessagingService(widget.client));
+  Timer? _bookingPermissionTimer;
   static const _titles = [
     'Dashboard',
-    'My Courses',
+    'My Lessons',
     'Lesson Notes',
     'My Reviews',
     'My Pieces',
@@ -60,11 +69,17 @@ class _StudentPortalScreenState extends State<StudentPortalScreen>
     super.initState();
     WidgetsBinding.instance.addObserver(this);
     if (widget.client.auth.currentUser != null) _inbox.start();
+    // Booking settings have no student-readable table subscription. Refresh
+    // the checked portal projection while My Lessons is open.
+    _bookingPermissionTimer = Timer.periodic(const Duration(seconds: 15), (_) {
+      if (mounted && _section == 1) _refresh();
+    });
   }
 
   @override
   void dispose() {
     WidgetsBinding.instance.removeObserver(this);
+    _bookingPermissionTimer?.cancel();
     _inbox.dispose();
     super.dispose();
   }
@@ -74,7 +89,17 @@ class _StudentPortalScreenState extends State<StudentPortalScreen>
     if (state == AppLifecycleState.resumed) _refresh();
   }
 
-  void _refresh() => setState(() => _future = _service.loadPortals());
+  void _refresh() {
+    final next = _service.loadPortals();
+    setState(() {
+      _future = next;
+    });
+  }
+
+  void _openLessons() => setState(() {
+        _section = 1;
+        _future = _service.loadPortals();
+      });
 
   List<Map<String, dynamic>> _list(Map<String, dynamic> data, String key) =>
       (data[key] as List<dynamic>? ?? const [])
@@ -146,72 +171,112 @@ class _StudentPortalScreenState extends State<StudentPortalScreen>
         final portal = portals.firstWhere(
             (item) => item['teacherId'] == _selectedTeacher,
             orElse: () => portals.first);
-        final body = _section == 6
-            ? MessagesScreen(
-                client: widget.client, teacher: false, inbox: _inbox)
-            : _section == 0
-                ? _content(portal)
-                : RefreshIndicator(
-                    onRefresh: () async {
-                      _refresh();
-                      await _future;
-                    },
-                    child: ListView(
-                        key: PageStorageKey('student-section-$_section'),
-                        padding: const EdgeInsets.all(20),
-                        children: [
-                          Row(children: [
-                            Expanded(
-                                child: Text(
-                                    _section == 8
-                                        ? 'Calendar'
-                                        : _titles[_section],
-                                    style: Theme.of(context)
-                                        .textTheme
-                                        .headlineSmall)),
-                            IconButton(
-                                onPressed: _refresh,
-                                tooltip: 'Refresh',
-                                icon: const Icon(Icons.refresh)),
-                          ]),
-                          if (portals.length > 1)
-                            DropdownButton<String>(
-                                value: portal['teacherId'] as String,
-                                items: [
-                                  for (final item in portals)
-                                    DropdownMenuItem(
-                                        value: item['teacherId'] as String,
-                                        child:
-                                            Text(item['teacherName'] as String))
-                                ],
-                                onChanged: (value) =>
-                                    setState(() => _selectedTeacher = value)),
-                          if (_section == 1 ||
-                              _section == 2 ||
-                              _section == 3 ||
-                              _section == 8)
-                            Wrap(spacing: 8, runSpacing: 8, children: [
-                              ChoiceChip(
-                                  label: const Text('My Lessons'),
-                                  selected: _section == 1,
-                                  onSelected: (_) =>
-                                      setState(() => _section = 1)),
-                              if (_allowed(portal, 'viewNotes'))
-                                ChoiceChip(
-                                    label: const Text('Lesson Notes'),
-                                    selected: _section == 2,
-                                    onSelected: (_) =>
-                                        setState(() => _section = 2)),
-                              if (_allowed(portal, 'viewReviews'))
-                                ChoiceChip(
-                                    label: const Text('My Reviews'),
-                                    selected: _section == 3,
-                                    onSelected: (_) =>
-                                        setState(() => _section = 3)),
-                            ]),
-                          const SizedBox(height: 14),
-                          _content(portal),
-                        ]));
+        final body = _section == 1
+            ? ListView(padding: const EdgeInsets.all(20), children: [
+                Row(children: [
+                  Expanded(
+                      child: Text('My Lessons',
+                          style: Theme.of(context).textTheme.headlineSmall)),
+                  IconButton(
+                      onPressed: _refresh,
+                      tooltip: 'Refresh lessons and permissions',
+                      icon: const Icon(Icons.refresh)),
+                ]),
+                Wrap(spacing: 8, children: [
+                  if (_allowed(portal, 'viewNotes'))
+                    ChoiceChip(
+                        label: const Text('Lesson Notes'),
+                        selected: false,
+                        onSelected: (_) => setState(() => _section = 2)),
+                  if (_allowed(portal, 'viewReviews'))
+                    ChoiceChip(
+                        label: const Text('My Reviews'),
+                        selected: false,
+                        onSelected: (_) => setState(() => _section = 3)),
+                ]),
+                if (portals.length > 1)
+                  DropdownButton<String>(
+                      value: portal['teacherId'] as String,
+                      items: [
+                        for (final item in portals)
+                          DropdownMenuItem(
+                              value: item['teacherId'] as String,
+                              child: Text(item['teacherName'] as String))
+                      ],
+                      onChanged: (value) =>
+                          setState(() => _selectedTeacher = value)),
+                StudentLessonsScreen(
+                    key: ValueKey(portal['teacherId']),
+                    portal: portal,
+                    service:
+                        widget.bookingService ?? BookingService(widget.client),
+                    onRefresh: _refresh),
+              ])
+            : _section == 6
+                ? MessagesScreen(
+                    client: widget.client, teacher: false, inbox: _inbox)
+                : _section == 0
+                    ? _content(portal)
+                    : RefreshIndicator(
+                        onRefresh: () async {
+                          _refresh();
+                          await _future;
+                        },
+                        child: ListView(
+                            key: PageStorageKey('student-section-$_section'),
+                            padding: const EdgeInsets.all(20),
+                            children: [
+                              Row(children: [
+                                Expanded(
+                                    child: Text(
+                                        _section == 8
+                                            ? 'Calendar'
+                                            : _titles[_section],
+                                        style: Theme.of(context)
+                                            .textTheme
+                                            .headlineSmall)),
+                                IconButton(
+                                    onPressed: _refresh,
+                                    tooltip: 'Refresh',
+                                    icon: const Icon(Icons.refresh)),
+                              ]),
+                              if (portals.length > 1)
+                                DropdownButton<String>(
+                                    value: portal['teacherId'] as String,
+                                    items: [
+                                      for (final item in portals)
+                                        DropdownMenuItem(
+                                            value: item['teacherId'] as String,
+                                            child: Text(
+                                                item['teacherName'] as String))
+                                    ],
+                                    onChanged: (value) => setState(
+                                        () => _selectedTeacher = value)),
+                              if (_section == 1 ||
+                                  _section == 2 ||
+                                  _section == 3 ||
+                                  _section == 8)
+                                Wrap(spacing: 8, runSpacing: 8, children: [
+                                  ChoiceChip(
+                                      label: const Text('My Lessons'),
+                                      selected: _section == 1,
+                                      onSelected: (_) => _openLessons()),
+                                  if (_allowed(portal, 'viewNotes'))
+                                    ChoiceChip(
+                                        label: const Text('Lesson Notes'),
+                                        selected: _section == 2,
+                                        onSelected: (_) =>
+                                            setState(() => _section = 2)),
+                                  if (_allowed(portal, 'viewReviews'))
+                                    ChoiceChip(
+                                        label: const Text('My Reviews'),
+                                        selected: _section == 3,
+                                        onSelected: (_) =>
+                                            setState(() => _section = 3)),
+                                ]),
+                              const SizedBox(height: 14),
+                              _content(portal),
+                            ]));
         return AnimatedBuilder(
             animation: _inbox,
             builder: (context, _) => MaestroShell(
@@ -255,11 +320,17 @@ class _StudentPortalScreenState extends State<StudentPortalScreen>
                   onProfile: () => setState(() => _section = 7),
                   onSettings: () => setState(() => _section = 7),
                   onSignOut: widget.onSignOut,
+                  onChangePassword: () => showChangePasswordDialog(
+                      context, SupabasePasswordAuth(widget.client)),
                   destinations: [
                     MaestroDestination('Home', Icons.home_outlined,
                         () => setState(() => _section = 0)),
-                    MaestroDestination('Lessons', Icons.menu_book_outlined,
-                        () => setState(() => _section = 1)),
+                    MaestroDestination(
+                        'My Lessons', Icons.menu_book_outlined, _openLessons,
+                        badge: ((portal['booking'] as Map?)?['decisionCount']
+                                    as num?)
+                                ?.toInt() ??
+                            0),
                     MaestroDestination(
                         'Calendar',
                         Icons.calendar_month_outlined,
@@ -325,11 +396,9 @@ class _StudentPortalScreenState extends State<StudentPortalScreen>
               accent: MaestroAccents.violet),
         ],
         actions: [
-          DashboardAction('My Lessons', Icons.menu_book_outlined,
-              () => setState(() => _section = 1),
+          DashboardAction('My Lessons', Icons.menu_book_outlined, _openLessons,
               accent: MaestroAccents.violet),
-          DashboardAction(
-              'Homework', Icons.task_alt, () => setState(() => _section = 1),
+          DashboardAction('Homework', Icons.task_alt, _openLessons,
               accent: MaestroAccents.orange),
           DashboardAction(
               'My Pieces',
@@ -407,7 +476,7 @@ class _StudentPortalScreenState extends State<StudentPortalScreen>
         ],
       );
     }
-    if (_section == 1 || _section == 8) {
+    if (_section == 8) {
       return _allowed(data, 'viewCourses')
           ? _items(courses, (course) {
               final number = courses.indexOf(course) + 1;
@@ -514,24 +583,10 @@ class _StudentPortalScreenState extends State<StudentPortalScreen>
           label: const Text('Change account email')),
       const SizedBox(height: 8),
       OutlinedButton.icon(
-          onPressed: () async {
-            try {
-              final email = widget.client.auth.currentUser?.email;
-              if (email == null) return;
-              await widget.client.auth.resetPasswordForEmail(email);
-              if (mounted) {
-                ScaffoldMessenger.of(context).showSnackBar(const SnackBar(
-                    content: Text('Password reset email sent.')));
-              }
-            } catch (error) {
-              if (mounted) {
-                ScaffoldMessenger.of(context).showSnackBar(SnackBar(
-                    content: Text('Could not send reset email: $error')));
-              }
-            }
-          },
+          onPressed: () => showChangePasswordDialog(
+              context, SupabasePasswordAuth(widget.client)),
           icon: const Icon(Icons.lock_outline),
-          label: const Text('Reset password')),
+          label: const Text('Change Password')),
       if (widget.canSwitchTeacher) ...[
         const SizedBox(height: 8),
         OutlinedButton.icon(

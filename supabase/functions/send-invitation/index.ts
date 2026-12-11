@@ -40,17 +40,39 @@ Deno.serve(async (request) => {
     );
     if (error) throw new Error(error.message);
     url.searchParams.set(kind === 'student' ? 'invite' : 'parent_invite', data.token);
-    const result = await fetch('https://api.resend.com/emails', {
-      method: 'POST',
-      headers: { Authorization: `Bearer ${apiKey}`, 'Content-Type': 'application/json' },
-      body: JSON.stringify({
-        from, to: [email],
-        subject: kind === 'student' ? 'Activate your Maestro student account' : 'Activate your Maestro parent account',
-        text: `You have been invited to Maestro. Open this link to activate your account: ${url.toString()}\n\nThis invitation expires in 7 days.`,
-      }),
-    });
-    if (!result.ok) throw new Error('The activation email could not be sent.');
-    return new Response(JSON.stringify({ ...data, link: url.toString(), delivered: true }), { headers: cors });
+    const link = url.toString();
+    // The invitation now exists (and replaced any earlier pending one). If the
+    // email cannot be sent, return the link marked as not delivered so the
+    // teacher can share it, instead of an error that hides a valid invitation.
+    let delivered = false;
+    // Reserved test domains (RFC 2606/6761) can never receive mail: never hand
+    // them to the production email provider. The link is returned instead.
+    const domain = email.split('@').pop() ?? '';
+    const reserved = /(^|\.)(test|example|invalid|localhost)$/.test(domain)
+      || /^example\.(com|net|org)$/.test(domain);
+    if (reserved) {
+      console.info('send-invitation: reserved test domain, email not sent', { kind });
+      return new Response(JSON.stringify({ ...data, link, delivered }), { headers: cors });
+    }
+    try {
+      const result = await fetch('https://api.resend.com/emails', {
+        method: 'POST',
+        headers: { Authorization: `Bearer ${apiKey}`, 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          from, to: [email],
+          subject: kind === 'student' ? 'Activate your Maestro student account' : 'Activate your Maestro parent account',
+          text: `You have been invited to Maestro. Open this link to activate your account: ${link}\n\nThis invitation expires in 7 days.`,
+        }),
+      });
+      delivered = result.ok;
+      // Diagnostics only: no address, token, link or key is logged.
+      if (!result.ok) console.error('send-invitation: email provider rejected', { kind, status: result.status });
+    } catch (error) {
+      console.error('send-invitation: email provider unreachable', {
+        kind, error: error instanceof Error ? error.name : 'unknown',
+      });
+    }
+    return new Response(JSON.stringify({ ...data, link, delivered }), { headers: cors });
   } catch (error) {
     return new Response(JSON.stringify({ error: error instanceof Error ? error.message : 'Invitation failed.' }), {
       status: 400, headers: cors,

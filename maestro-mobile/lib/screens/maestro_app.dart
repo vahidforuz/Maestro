@@ -20,6 +20,10 @@ import 'settings_screen.dart';
 import 'student_profile_screen.dart';
 import 'students_screen.dart';
 import 'teacher_gate_screen.dart';
+import 'booking_requests_screen.dart';
+import '../services/booking_service.dart';
+import '../services/password_service.dart';
+import 'password_screens.dart';
 
 class MaestroApp extends StatefulWidget {
   const MaestroApp(
@@ -50,19 +54,23 @@ class _MaestroAppState extends State<MaestroApp> {
   String? _activeShortcut;
   final ValueNotifier<int> _emptyInbox = ValueNotifier<int>(0);
   final Map<AppSection, Widget> _pages = {};
+  String? _bookingTeacherId;
+  int _pendingBookingCount = 0;
+  Timer? _bookingTimer;
 
   @override
   void initState() {
     super.initState();
     _authSubscription = widget.auth.sessionChanges.listen((signedIn) {
       if (!signedIn && mounted) _clearTeacher();
-    });
+    }, onError: (Object _) {});
   }
 
   @override
   void dispose() {
     _authSubscription?.cancel();
     _inbox?.dispose();
+    _bookingTimer?.cancel();
     _emptyInbox.dispose();
     super.dispose();
   }
@@ -71,6 +79,9 @@ class _MaestroAppState extends State<MaestroApp> {
     _inbox?.dispose();
     _inbox = null;
     _pages.clear();
+    _bookingTimer?.cancel();
+    _bookingTeacherId = null;
+    _pendingBookingCount = 0;
     setState(() {
       _teacher = null;
       _selectedStudent = null;
@@ -85,7 +96,48 @@ class _MaestroAppState extends State<MaestroApp> {
       _inbox = MessagingInbox(MessagingService(widget.client!))..start();
     }
     setState(() => _teacher = teacher);
+    _loadBookingCount();
+    _bookingTimer?.cancel();
+    _bookingTimer =
+        Timer.periodic(const Duration(seconds: 30), (_) => _loadBookingCount());
   }
+
+  Future<void> _loadBookingCount() async {
+    if (widget.client == null) {
+      return;
+    }
+    try {
+      final service = BookingService(widget.client!);
+      final id = _bookingTeacherId ?? await service.currentTeacherId();
+      if (mounted && _bookingTeacherId == null) {
+        setState(() => _bookingTeacherId = id);
+      }
+      final requests = await service.requests(id);
+      if (mounted) {
+        setState(() {
+          _bookingTeacherId = id;
+          _pendingBookingCount =
+              requests.where((r) => r['status'] == 'pending').length;
+          if (_section == AppSection.bookingRequests) {
+            _pages.remove(AppSection.bookingRequests);
+          }
+        });
+      }
+    } catch (_) {
+      /* Portal still works if the booking migration is not applied. */
+    }
+  }
+
+  void _bookingChanged() {
+    setState(() {
+      _pages.remove(AppSection.calendar);
+      _pages.remove(AppSection.dashboard);
+    });
+    _loadBookingCount();
+  }
+
+  Future<void> _changePassword() =>
+      showChangePasswordDialog(context, SupabasePasswordAuth(widget.client!));
 
   Future<void> _signOut() async {
     try {
@@ -126,6 +178,7 @@ class _MaestroAppState extends State<MaestroApp> {
           AppSection.calendar => 2,
           AppSection.messages => 3,
           AppSection.settings => 4,
+          AppSection.bookingRequests => 4,
           _ => 0,
         },
         shortcuts: [
@@ -139,6 +192,14 @@ class _MaestroAppState extends State<MaestroApp> {
               MaestroAccents.orange, _openAvailability,
               selected: _section == AppSection.calendar &&
                   _activeShortcut == 'availability'),
+          if (widget.client != null)
+            MaestroShortcut('Booking Requests', Icons.pending_actions_outlined,
+                MaestroAccents.orange, () {
+              _loadBookingCount();
+              _selectSection(AppSection.bookingRequests);
+            },
+                selected: _section == AppSection.bookingRequests,
+                badge: _pendingBookingCount),
           MaestroShortcut(
               'Pieces / Projects',
               Icons.music_note_outlined,
@@ -151,6 +212,7 @@ class _MaestroAppState extends State<MaestroApp> {
         onProfile: () => _selectSection(AppSection.settings),
         onSettings: () => _selectSection(AppSection.settings),
         onSignOut: _signOut,
+        onChangePassword: widget.client == null ? null : _changePassword,
         destinations: [
           MaestroDestination('Home', Icons.home_outlined,
               () => _selectSection(AppSection.dashboard)),
@@ -212,6 +274,8 @@ class _MaestroAppState extends State<MaestroApp> {
           api: widget.api,
           teacher: _teacher!,
           initialAvailability: _activeShortcut == 'availability',
+          bookingService:
+              widget.client == null ? null : BookingService(widget.client!),
           onOpenStudent: _openStudent,
           onOpenLesson: _openLesson,
           onTeacherChanged: _teacherChanged,
@@ -223,13 +287,30 @@ class _MaestroAppState extends State<MaestroApp> {
           api: widget.api,
           teacher: _teacher!,
         ),
+      AppSection.bookingRequests => widget.client == null
+          ? const Center(child: Text('Booking requests require Supabase.'))
+          : _bookingTeacherId == null
+              ? const Center(child: CircularProgressIndicator())
+              : BookingRequestsScreen(
+                  service: BookingService(widget.client!),
+                  teacherId: _bookingTeacherId!,
+                  onChanged: _bookingChanged),
       AppSection.settings => SettingsScreen(
           api: widget.api,
           teacher: _teacher!,
           onTeacherChanged: _teacherChanged,
           onSignOut: _signOut,
+          onChangePassword: widget.client == null ? null : _changePassword,
           onSwitchStudent: widget.onSwitchStudent,
           onSwitchParent: widget.onSwitchParent,
+          onBackupRestored: () {
+            setState(() {
+              _selectedStudent = null;
+              _pages.clear();
+            });
+            _loadBookingCount();
+            unawaited(_inbox?.refresh());
+          },
         ),
     };
   }

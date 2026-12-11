@@ -8,7 +8,9 @@ import 'package:path_provider/path_provider.dart';
 import 'package:record/record.dart';
 import 'package:supabase_flutter/supabase_flutter.dart';
 
+import '../services/booking_service.dart';
 import '../services/messaging_service.dart';
+import 'booking_requests_screen.dart' show decideBookingRequest;
 import '../services/messaging_inbox.dart';
 import 'message_emoji_picker.dart';
 import 'message_image.dart';
@@ -67,6 +69,7 @@ class _MessagesScreenState extends State<MessagesScreen> {
                   instrument: item['instrument'] as String?,
                   conversationId: item['id'] as String?,
                   onRead: inbox.scheduleRefresh,
+                  teacherView: widget.teacher,
                 )))
         .then((_) => _load());
   }
@@ -290,8 +293,15 @@ class ChatRoom extends StatefulWidget {
       required this.name,
       this.instrument,
       this.conversationId,
-      this.onRead});
+      this.onRead,
+      this.teacherView = false,
+      this.bookings});
   final MessagingService service;
+
+  /// The signed-in user is the teacher of this conversation: booking request
+  /// messages then offer Approve / Reject.
+  final bool teacherView;
+  final BookingService? bookings;
   final String teacherId;
   final String studentId;
   final String name;
@@ -336,6 +346,114 @@ class _ChatRoomState extends State<ChatRoom> with WidgetsBindingObserver {
   String? lastReadMessageId;
   bool markingRead = false;
   Map<String, Map<String, String>> participants = const {};
+  // Live status of booking requests referenced by 'booking' messages.
+  final Map<String, Map<String, dynamic>> bookingRequests = {};
+  final Set<String> bookingMessagesSeen = {};
+  bool bookingsLoading = false;
+  String? bookingBusy;
+
+  BookingService get bookingService =>
+      widget.bookings ?? BookingService(widget.service.client);
+
+  /// Reloads request statuses whenever a booking message not seen before is
+  /// present (initial load, realtime arrivals, decisions).
+  void _syncBookings() {
+    final unseen = messages
+        .where((m) =>
+            m['kind'] == 'booking' && !bookingMessagesSeen.contains(m['id']))
+        .map((m) => '${m['id']}')
+        .toList();
+    if (unseen.isEmpty || bookingsLoading) return;
+    bookingMessagesSeen.addAll(unseen);
+    _loadBookings();
+  }
+
+  Future<void> _loadBookings() async {
+    bookingsLoading = true;
+    try {
+      final rows = await bookingService.requests(widget.teacherId,
+          studentId: widget.teacherView ? null : widget.studentId);
+      if (!mounted) return;
+      setState(() {
+        for (final row in rows) {
+          bookingRequests['${row['id']}'] = row;
+        }
+      });
+    } catch (_) {
+      // Status chips stay hidden; the message text itself remains readable.
+    } finally {
+      bookingsLoading = false;
+    }
+  }
+
+  Future<void> _decideBooking(String requestId, bool approve) async {
+    if (bookingBusy != null) return;
+    setState(() => bookingBusy = requestId);
+    try {
+      await decideBookingRequest(context, bookingService, requestId, approve);
+    } catch (error) {
+      if (mounted) {
+        ScaffoldMessenger.maybeOf(context)?.showSnackBar(
+            SnackBar(content: Text('Could not update request: $error')));
+      }
+    } finally {
+      if (mounted) setState(() => bookingBusy = null);
+      await _loadBookings();
+    }
+  }
+
+  Widget _bookingMessage(Map<String, dynamic> row) {
+    final request = bookingRequests['${row['reference_id']}'];
+    final status = request?['status'] as String?;
+    final label = switch (status) {
+      'pending' => 'Pending teacher approval',
+      'approved' => 'Approved',
+      'rejected' => 'Rejected',
+      'withdrawn' => 'Withdrawn by student',
+      'impossible' => 'Time no longer available',
+      _ => null,
+    };
+    final color = switch (status) {
+      'pending' => Colors.orange.shade800,
+      'approved' => Colors.green.shade800,
+      null => null,
+      _ => Theme.of(context).colorScheme.error,
+    };
+    final opening = '${row['body']}'.startsWith('New Lesson Booking Request');
+    return Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+      Row(mainAxisSize: MainAxisSize.min, children: [
+        const Icon(Icons.event_available, size: 18),
+        const SizedBox(width: 6),
+        Flexible(
+            child: Text('Booking request',
+                style: Theme.of(context).textTheme.labelLarge)),
+      ]),
+      const SizedBox(height: 4),
+      Text('${row['body']}'),
+      if (opening && label != null) ...[
+        const SizedBox(height: 6),
+        Semantics(
+            label: 'Current status: $label',
+            child: Text('Current status: $label',
+                style: TextStyle(color: color, fontWeight: FontWeight.w700))),
+      ],
+      if (opening && widget.teacherView && status == 'pending')
+        Padding(
+            padding: const EdgeInsets.only(top: 6),
+            child: Wrap(spacing: 8, children: [
+              FilledButton(
+                  onPressed: bookingBusy == null
+                      ? () => _decideBooking('${row['reference_id']}', true)
+                      : null,
+                  child: const Text('Approve')),
+              OutlinedButton(
+                  onPressed: bookingBusy == null
+                      ? () => _decideBooking('${row['reference_id']}', false)
+                      : null,
+                  child: const Text('Reject')),
+            ])),
+    ]);
+  }
 
   String get draftKey =>
       '${widget.service.userId}:${conversationId ?? '${widget.teacherId}:${widget.studentId}'}';
@@ -829,6 +947,12 @@ class _ChatRoomState extends State<ChatRoom> with WidgetsBindingObserver {
 
   @override
   Widget build(BuildContext context) {
+    if (messages.any((m) =>
+        m['kind'] == 'booking' && !bookingMessagesSeen.contains(m['id']))) {
+      WidgetsBinding.instance.addPostFrameCallback((_) {
+        if (mounted) _syncBookings();
+      });
+    }
     final reversed = messages.reversed.toList(growable: false);
     return Scaffold(
       resizeToAvoidBottomInset: true,
@@ -996,7 +1120,10 @@ class _ChatRoomState extends State<ChatRoom> with WidgetsBindingObserver {
                                                                     context)
                                                                 .textTheme
                                                                 .labelSmall)),
-                                                  if ((row['body'] as String? ??
+                                                  if (row['kind'] == 'booking')
+                                                    _bookingMessage(row)
+                                                  else if ((row['body']
+                                                              as String? ??
                                                           '')
                                                       .isNotEmpty)
                                                     Text(row['kind'] == 'lesson'

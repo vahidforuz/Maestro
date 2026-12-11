@@ -1,5 +1,8 @@
 import 'package:supabase_flutter/supabase_flutter.dart';
 
+import 'booking_service.dart';
+import 'invitation_delivery.dart';
+
 /// All student reads go through the checked database projection. The client
 /// never constructs a student query from a typed student or teacher ID.
 class StudentPortalService {
@@ -53,6 +56,7 @@ class StudentPortalService {
         .order('created_at', ascending: false);
     final pieces = await client.rpc('maestro_teacher_piece_progress',
         params: {'p_student_app_id': studentAppId});
+    final bookingSettings = await BookingService(client).teacherSettings();
     return {
       'studentEmail': student['email'],
       'access': access == null ? null : Map<String, dynamic>.from(access),
@@ -61,16 +65,33 @@ class StudentPortalService {
       'pieces': (pieces as List<dynamic>)
           .map((value) => Map<String, dynamic>.from(value as Map))
           .toList(),
+      'bookingSettings': bookingSettings,
     };
   }
 
   Future<Map<String, dynamic>> invite(int studentAppId, String email) async {
-    final response = await client.functions.invoke('send-invitation', body: {
-      'kind': 'student',
-      'studentId': studentAppId,
-      'email': email,
-    });
-    return Map<String, dynamic>.from(response.data as Map);
+    try {
+      final response = await client.functions.invoke('send-invitation', body: {
+        'kind': 'student',
+        'studentId': studentAppId,
+        'email': email,
+      });
+      return Map<String, dynamic>.from(response.data as Map);
+    } on FunctionsHttpException catch (error) {
+      if (!canDeliverInvitationManually(error)) {
+        throw InvitationException(describeInvitationError(error));
+      }
+      // Same teacher-authorized RPC the function uses; no email is sent and
+      // the result says so.
+      final value = await client.rpc('maestro_invite_student', params: {
+        'p_student_app_id': studentAppId,
+        'p_email': email,
+      });
+      return {
+        ...Map<String, dynamic>.from(value as Map),
+        'delivered': false,
+      };
+    }
   }
 
   Future<void> revokeInvitation(String id) async {

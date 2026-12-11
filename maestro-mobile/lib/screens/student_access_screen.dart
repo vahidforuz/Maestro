@@ -1,8 +1,10 @@
+import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:share_plus/share_plus.dart';
 import 'package:supabase_flutter/supabase_flutter.dart';
 
+import '../services/invitation_delivery.dart';
 import '../services/student_portal_service.dart';
 import '../widgets/maestro_card.dart';
 
@@ -35,7 +37,7 @@ class _StudentAccessScreenState extends State<StudentAccessScreen> {
     'viewPieces': 'Pieces and projects',
     'viewPayments': 'Payment history',
     'viewBalance': 'Outstanding balance and credits',
-    'requestChanges': 'Request lesson changes (future feature)',
+    'selfBooking': 'Student Self-Booking',
   };
 
   static const _columns = <String, String>{
@@ -46,7 +48,7 @@ class _StudentAccessScreenState extends State<StudentAccessScreen> {
     'viewPieces': 'view_pieces',
     'viewPayments': 'view_payments',
     'viewBalance': 'view_balance',
-    'requestChanges': 'request_changes',
+    'selfBooking': 'self_booking',
   };
 
   @override
@@ -85,8 +87,12 @@ class _StudentAccessScreenState extends State<StudentAccessScreen> {
     } catch (error) {
       if (mounted) {
         setState(() {
-          _error =
-              error is PostgrestException ? error.message : error.toString();
+          _error = switch (error) {
+            PostgrestException e => e.message,
+            StateError e => e.message,
+            InvitationException e => e.message,
+            _ => error.toString(),
+          };
         });
       }
     } finally {
@@ -110,21 +116,31 @@ class _StudentAccessScreenState extends State<StudentAccessScreen> {
     await _run(() async {
       final result = await _service.invite(widget.studentId, invitedEmail);
       if (!mounted) return;
+      final delivered = result['delivered'] == true;
       final token = result['token'] as String;
-      final link = result['link'] as String?;
+      final link = result['link'] as String? ??
+          (kIsWeb
+              ? Uri.base.replace(queryParameters: {
+                  ...Uri.base.queryParameters,
+                  'invite': token,
+                }, fragment: '').toString()
+              : null);
       final invitation = link ?? token;
       await showDialog<void>(
         context: context,
         builder: (context) => AlertDialog(
-          title: const Text('Invitation sent'),
+          title: Text(delivered
+              ? 'Invitation sent'
+              : 'Share student invitation manually'),
           content: SizedBox(
             width: 480,
             child: Column(
                 mainAxisSize: MainAxisSize.min,
                 crossAxisAlignment: CrossAxisAlignment.start,
                 children: [
-                  Text(
-                      'Activation email sent to $invitedEmail. This ${link == null ? 'token' : 'link'} expires in 7 days and works once.'),
+                  Text(delivered
+                      ? 'Activation email sent to $invitedEmail. This ${link == null ? 'token' : 'link'} expires in 7 days and works once.'
+                      : 'The invitation email service is unavailable, so no email was sent. Copy this invitation for $invitedEmail and share it securely. It expires in 7 days and works once.'),
                   const SizedBox(height: 12),
                   SelectableText(invitation),
                 ]),
@@ -273,6 +289,8 @@ class _StudentAccessScreenState extends State<StudentAccessScreen> {
             }
           }
           final access = data['access'] as Map<String, dynamic>?;
+          final bookingSettings =
+              data['bookingSettings'] as Map<String, dynamic>?;
           final invitations = data['invitations'] as List<dynamic>;
           final pieces = data['pieces'] as List<dynamic>;
           return ListView(children: [
@@ -343,6 +361,19 @@ class _StudentAccessScreenState extends State<StudentAccessScreen> {
                       style: Theme.of(context).textTheme.titleMedium),
                   const Text(
                       'Payment access starts off. Existing notes stay private until shared individually.'),
+                  if (bookingSettings != null) ...[
+                    if (bookingSettings['enabled'] != true)
+                      const Text(
+                          'Studio-wide Student Self-Booking is off. Enable it in Calendar → Availability before this student can book.'),
+                    if (bookingSettings['allow_booking'] != true)
+                      const Text(
+                          'New lesson requests are off in Calendar → Availability.'),
+                    if (bookingSettings['enabled'] == true &&
+                        bookingSettings['allow_booking'] == true &&
+                        access?['enabled'] == true &&
+                        access?['self_booking'] == true)
+                      const Text('Self-booking is active for this student.'),
+                  ],
                   for (final item in _settings.entries)
                     SwitchListTile(
                       contentPadding: EdgeInsets.zero,

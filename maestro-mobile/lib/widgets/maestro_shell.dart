@@ -13,13 +13,14 @@ class MaestroDestination {
 
 class MaestroShortcut {
   const MaestroShortcut(this.label, this.icon, this.color, this.onTap,
-      {this.selected = false});
+      {this.selected = false, this.badge = 0});
 
   final String label;
   final IconData icon;
   final Color color;
   final VoidCallback onTap;
   final bool selected;
+  final int badge;
 }
 
 /// The primary destinations remain in the mobile bar. Authorized features
@@ -36,6 +37,7 @@ class MaestroShell extends StatelessWidget {
     required this.onProfile,
     required this.onSettings,
     required this.onSignOut,
+    this.onChangePassword,
     this.onNotifications,
     this.onRefresh,
     this.unreadCount = 0,
@@ -50,6 +52,9 @@ class MaestroShell extends StatelessWidget {
   final VoidCallback onProfile;
   final VoidCallback onSettings;
   final VoidCallback onSignOut;
+
+  /// Opens the Security > Change Password flow for the signed-in account.
+  final VoidCallback? onChangePassword;
   final VoidCallback? onNotifications;
   final VoidCallback? onRefresh;
   final int unreadCount;
@@ -110,6 +115,8 @@ class MaestroShell extends StatelessWidget {
                   onProfile();
                 case 'settings':
                   onSettings();
+                case 'password':
+                  onChangePassword?.call();
                 case 'help':
                   _help(context);
                 case 'signout':
@@ -120,6 +127,9 @@ class MaestroShell extends StatelessWidget {
               PopupMenuItem(enabled: false, child: Text(userName)),
               const PopupMenuItem(value: 'profile', child: Text('My Profile')),
               const PopupMenuItem(value: 'settings', child: Text('Settings')),
+              if (onChangePassword != null)
+                const PopupMenuItem(
+                    value: 'password', child: Text('Change Password')),
               const PopupMenuItem(value: 'help', child: Text('Help')),
               const PopupMenuItem(value: 'signout', child: Text('Sign Out')),
             ],
@@ -137,9 +147,7 @@ class MaestroShell extends StatelessWidget {
               for (final shortcut in shortcuts)
                 ListTile(
                   key: ValueKey('shortcut-${shortcut.label}'),
-                  leading: Icon(shortcut.icon,
-                      color: MaestroAccents.foreground(
-                          shortcut.color, Theme.of(context).brightness)),
+                  leading: _badged(shortcut.icon, shortcut.badge),
                   title: Text(shortcut.label),
                   selected: shortcut.selected,
                   onTap: () {
@@ -163,6 +171,15 @@ class MaestroShell extends StatelessWidget {
                   Navigator.pop(context);
                   onSettings();
                 }),
+            if (onChangePassword != null)
+              ListTile(
+                  leading: const Icon(Icons.lock_outline),
+                  title: const Text('Change Password'),
+                  subtitle: const Text('Security'),
+                  onTap: () {
+                    Navigator.pop(context);
+                    onChangePassword!();
+                  }),
             ListTile(
                 leading: const Icon(Icons.help_outline),
                 title: const Text('Help'),
@@ -205,8 +222,10 @@ class MaestroShell extends StatelessWidget {
                             ),
                           for (final shortcut in shortcuts)
                             NavigationRailDestination(
-                              icon: Icon(shortcut.icon,
-                                  key: ValueKey('shortcut-${shortcut.label}')),
+                              icon: KeyedSubtree(
+                                  key: ValueKey('shortcut-${shortcut.label}'),
+                                  child:
+                                      _badged(shortcut.icon, shortcut.badge)),
                               label: Text(shortcut.label),
                             ),
                           const NavigationRailDestination(
@@ -261,8 +280,11 @@ class MaestroShell extends StatelessWidget {
                                   NavigationDestination(
                                       icon: _badged(item.icon, item.badge),
                                       label: item.label),
-                                const NavigationDestination(
-                                    icon: Icon(Icons.more_horiz),
+                                NavigationDestination(
+                                    icon: _badged(
+                                        Icons.more_horiz,
+                                        shortcuts.fold<int>(0,
+                                            (sum, item) => sum + item.badge)),
                                     label: 'More'),
                               ],
                             )),

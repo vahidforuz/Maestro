@@ -3,10 +3,12 @@ import 'package:supabase_flutter/supabase_flutter.dart';
 
 import 'core/config/supabase_environment.dart';
 import 'screens/maestro_app.dart';
+import 'screens/password_recovery_gate.dart';
 import 'screens/portal_shell.dart';
 import 'screens/public_availability_screen.dart';
 import 'services/maestro_data_source.dart';
 import 'services/messaging_service.dart';
+import 'services/password_service.dart';
 import 'services/supabase_maestro_data_source.dart';
 import 'services/teacher_auth.dart';
 import 'theme/maestro_theme.dart';
@@ -17,8 +19,7 @@ Future<void> main() async {
     runApp(const MaterialApp(
         home: Scaffold(
             body: Center(
-      child: Text(
-          'Maestro needs SUPABASE_URL and SUPABASE_PUBLISHABLE_KEY. '
+      child: Text('Maestro needs SUPABASE_URL and SUPABASE_PUBLISHABLE_KEY. '
           'From the repository root, run: '
           'python3 scripts/run_maestro.py local or '
           'python3 scripts/run_maestro.py cloud-staging.'),
@@ -74,7 +75,11 @@ class MaestroMobileApp extends StatelessWidget {
       theme: MaestroTheme.light(),
       home: client == null
           ? MaestroApp(api: api, auth: auth)
-          : PortalShell(client: client!, api: api, auth: auth),
+          : PasswordRecoveryGate(
+              authStates: client!.auth.onAuthStateChange,
+              currentSession: () => client!.auth.currentSession,
+              passwords: SupabasePasswordAuth(client!),
+              child: PortalShell(client: client!, api: api, auth: auth)),
     );
   }
 }

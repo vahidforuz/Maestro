@@ -15,6 +15,9 @@ supabase/.temp/
 supabase/.branches/
 supabase/functions/.env
 
+# Local test account registry (passwords for local-only test users)
+.local/
+
 # Build output and tool caches
 **/target/
 **/build/

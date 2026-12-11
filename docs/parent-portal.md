@@ -49,6 +49,29 @@ it should not return the DNS 503. If the Edge Runtime is not running, start the
 local stack with `npx --yes supabase start` or serve this function with
 `npx --yes supabase functions serve send-invitation --env-file supabase/functions/.env`.
 
+### Function unavailable (local 503, local or cloud 404)
+
+- Local 503 `name resolution failed`: Kong routes `/functions/v1/*` to the
+  container `supabase_edge_runtime_<project_id>` (`supabase_edge_runtime_Maestro`).
+  Docker DNS only resolves running containers, so a stopped Edge Runtime gives
+  this error. The container has no restart policy and does not come back after
+  Docker restarts.
+- Local 404 `Function not found`: the Edge Runtime container was created before
+  the function existed. `npx --no-install supabase stop` then
+  `npx --no-install supabase start` recreates it with the current functions
+  (data volumes are kept).
+- Cloud 404 `Requested function was not found`: the function is not deployed:
+  `npx --no-install supabase functions deploy send-invitation` (keeps JWT
+  verification on), after setting the secrets above with
+  `npx --no-install supabase secrets set --env-file <file>`.
+
+For all three, and for missing email configuration, the app issues the
+invitation through the teacher-authorized RPC and shows it for manual sharing
+(student and parent), saying that no email was sent. If the email provider
+rejects or cannot be reached after the invitation is created, the function
+returns the link with `delivered: false` instead of an error, and logs only the
+invitation kind and provider status.
+
 The parent portal migrations are
 `20261103130000_parent_access.sql` and
 `20261103131000_parent_messaging.sql`, followed by

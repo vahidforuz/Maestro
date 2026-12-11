@@ -15,6 +15,8 @@ python3 scripts/write_local_flutter_config.py
 
 `migration up --local` applies pending forward migrations without resetting existing data. The config script writes ignored files containing the **public** Supabase URL and publishable key for Web, Windows, and the Android emulator. It refuses a non-loopback Supabase API. It no longer writes any Spring API URL.
 
+For managed test accounts (teacher1–2, student1–4, parent1–3 `@maestro.test`), fictional data, Mailpit flows and the deploy workflow, see [LOCAL_TESTING.md](LOCAL_TESTING.md).
+
 The local synthetic teachers are `ada.teacher@maestro.example` and `ben.teacher@maestro.example`, both with password `LocalMaestro123!`. Use them only with the local stack. Teacher sign-in uses Supabase Auth; after sign-in, the UI loads only that account's teacher row. A new authenticated account can create its teacher profile through the onboarding form. No teacher can select another teacher by numeric ID.
 
 ## Chrome

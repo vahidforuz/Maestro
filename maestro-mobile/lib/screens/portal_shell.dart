@@ -9,9 +9,11 @@ import '../services/maestro_data_source.dart';
 import '../services/messaging_service.dart';
 import '../services/student_portal_service.dart';
 import '../services/parent_portal_service.dart';
+import '../services/password_service.dart';
 import '../services/teacher_auth.dart';
 import '../widgets/maestro_card.dart';
 import 'maestro_app.dart';
+import 'password_screens.dart';
 import 'student_portal_screen.dart';
 import 'parent_portal_screen.dart';
 
@@ -56,7 +58,11 @@ class _PortalShellState extends State<PortalShell> {
   @override
   void initState() {
     super.initState();
-    _authSubscription = widget.auth.sessionChanges.listen((_) => _restore());
+    // Auth stream errors (recovery-link failures, offline refreshes) are
+    // handled by PasswordRecoveryGate or retried by Supabase; the stream
+    // replays them to new listeners, so they must not become uncaught here.
+    _authSubscription = widget.auth.sessionChanges
+        .listen((_) => _restore(), onError: (Object _) {});
     _restore();
   }
 
@@ -85,7 +91,9 @@ class _PortalShellState extends State<PortalShell> {
           _parent = false;
           _selected = _pendingParentInvite
               ? _Portal.parent
-              : _pendingStudentInvite ? _Portal.student : null;
+              : _pendingStudentInvite
+                  ? _Portal.student
+                  : null;
         });
       }
       return;
@@ -371,9 +379,13 @@ class _StudentSignInState extends State<_StudentSignIn> {
           }, fragment: '').toString()
         : null;
     final response = await widget.client.auth.signUp(
-        email: email, password: _password.text, emailRedirectTo: redirect,
-        data: {'maestro_signup_kind': 'student',
-          'maestro_invitation_token': _invitationToken});
+        email: email,
+        password: _password.text,
+        emailRedirectTo: redirect,
+        data: {
+          'maestro_signup_kind': 'student',
+          'maestro_invitation_token': _invitationToken
+        });
     if (response.session != null) {
       await _acceptIfReady();
       widget.onAccessChanged();
@@ -383,13 +395,9 @@ class _StudentSignInState extends State<_StudentSignIn> {
     }
   }
 
-  Future<void> _forgotPassword() async {
-    if (_email.text.trim().isEmpty) {
-      throw StateError('Enter your email address first.');
-    }
-    await widget.client.auth.resetPasswordForEmail(_email.text.trim());
-    if (mounted) setState(() => _message = 'Check your email for a password reset link.');
-  }
+  Future<void> _forgotPassword() =>
+      showForgotPasswordDialog(context, SupabasePasswordAuth(widget.client),
+          email: _email.text.trim());
 
   @override
   Widget build(BuildContext context) => Scaffold(
@@ -411,7 +419,8 @@ class _StudentSignInState extends State<_StudentSignIn> {
                     Text('Student Portal',
                         style: Theme.of(context).textTheme.headlineSmall),
                     const SizedBox(height: 8),
-                    const Text('Student accounts are created through an invitation from your music teacher.'),
+                    const Text(
+                        'Student accounts are created through an invitation from your music teacher.'),
                     const SizedBox(height: 18),
                     if (!widget.auth.hasSession) ...[
                       TextField(
@@ -437,14 +446,17 @@ class _StudentSignInState extends State<_StudentSignIn> {
                                   }),
                           child: const Text('Sign in')),
                       TextButton(
-                          onPressed: _busy ? null : () => setState(() => _activating = true),
+                          onPressed: _busy
+                              ? null
+                              : () => setState(() => _activating = true),
                           child: const Text('Activate Invitation')),
                       TextButton(
-                          onPressed: _busy ? null : () => _run(_forgotPassword),
-                          child: const Text('Forgot Password')),
+                          onPressed: _busy ? null : _forgotPassword,
+                          child: const Text('Forgot Password?')),
                       if (_activating || widget.initialInvite != null)
                         FilledButton(
-                            onPressed: _busy ? null : () => _run(_createAccount),
+                            onPressed:
+                                _busy ? null : () => _run(_createAccount),
                             child: const Text('Set password and activate')),
                     ] else ...[
                       Text('Signed in as ${widget.auth.email ?? ''}'),
@@ -564,8 +576,10 @@ class _ParentSignInState extends State<_ParentSignIn> {
         email: invitedEmail,
         password: password.text,
         emailRedirectTo: redirect,
-        data: {'maestro_signup_kind': 'parent',
-          'maestro_invitation_token': invitationToken});
+        data: {
+          'maestro_signup_kind': 'parent',
+          'maestro_invitation_token': invitationToken
+        });
     if (response.session != null) {
       await accept();
     } else if (mounted) {
@@ -574,11 +588,9 @@ class _ParentSignInState extends State<_ParentSignIn> {
     }
   }
 
-  Future<void> forgotPassword() async {
-    if (email.text.trim().isEmpty) throw StateError('Enter your email address first.');
-    await widget.client.auth.resetPasswordForEmail(email.text.trim());
-    if (mounted) setState(() => message = 'Check your email for a password reset link.');
-  }
+  Future<void> forgotPassword() =>
+      showForgotPasswordDialog(context, SupabasePasswordAuth(widget.client),
+          email: email.text.trim());
 
   @override
   Widget build(BuildContext context) => Scaffold(
@@ -600,7 +612,8 @@ class _ParentSignInState extends State<_ParentSignIn> {
                     Text('Parent Portal',
                         style: Theme.of(context).textTheme.headlineSmall),
                     const SizedBox(height: 8),
-                    const Text("Parent accounts are available by invitation from your child's music teacher."),
+                    const Text(
+                        "Parent accounts are available by invitation from your child's music teacher."),
                     const SizedBox(height: 18),
                     if (!widget.auth.hasSession) ...[
                       TextField(
@@ -626,11 +639,13 @@ class _ParentSignInState extends State<_ParentSignIn> {
                                   }),
                           child: const Text('Sign in')),
                       TextButton(
-                          onPressed: busy ? null : () => setState(() => activating = true),
+                          onPressed: busy
+                              ? null
+                              : () => setState(() => activating = true),
                           child: const Text('Activate Invitation')),
                       TextButton(
-                          onPressed: busy ? null : () => run(forgotPassword),
-                          child: const Text('Forgot Password')),
+                          onPressed: busy ? null : forgotPassword,
+                          child: const Text('Forgot Password?')),
                       if (activating || widget.initialInvite != null)
                         FilledButton(
                             onPressed: busy ? null : () => run(createAccount),

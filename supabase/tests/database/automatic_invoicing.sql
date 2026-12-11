@@ -77,6 +77,14 @@ begin
     '30000000-0000-0000-0000-000000000011')::text<>
     current_setting('maestro.test.lesson_count_before') then
     raise exception 'Invoice creation inserted lesson rows'; end if;
+end;
+$$;
+
+-- This arithmetic helper is deliberately not executable by authenticated
+-- callers. Check its value as the test owner, keeping the client grant closed.
+reset role;
+do $$
+begin
   if public.maestro_teacher_student_balance(
     '20000000-0000-0000-0000-000000000001',
     '30000000-0000-0000-0000-000000000011')::text<>
@@ -84,6 +92,9 @@ begin
     raise exception 'Draft changed the existing balance'; end if;
 end;
 $$;
+set local role authenticated;
+select set_config('request.jwt.claim.sub',
+  '10000000-0000-0000-0000-000000000001',true);
 
 select public.maestro_finalize_invoice(current_setting('maestro.test.invoice')::uuid);
 
@@ -116,13 +127,18 @@ begin
     raise exception 'Existing $100 prepayment was not allocated'; end if;
   if (select status from public.invoices where id=v_invoice)<>'paid' then
     raise exception 'Full payment did not mark invoice paid'; end if;
+  if public.maestro_create_invoice(11,current_date-4,current_date-1) is not null then
+    raise exception 'Already claimed lessons were billed twice'; end if;
+end;
+$$;
+reset role;
+do $$
+begin
   if public.maestro_teacher_student_balance(
     '20000000-0000-0000-0000-000000000001',
     '30000000-0000-0000-0000-000000000011')::text<>
     current_setting('maestro.test.balance_before') then
     raise exception 'Finalizing changed the existing balance'; end if;
-  if public.maestro_create_invoice(11,current_date-4,current_date-1) is not null then
-    raise exception 'Already claimed lessons were billed twice'; end if;
 end;
 $$;
 
@@ -197,6 +213,7 @@ $$;
 -- Direct role and row policy checks. The student receives access only after
 -- an explicit finance permission; parent A has a linked finance grant.
 reset role;
+select set_config('request.jwt.claim.role','authenticated',true);
 insert into public.student_portal_access(teacher_id,student_id,user_id,
   enabled,view_balance) values (
   '20000000-0000-0000-0000-000000000001',

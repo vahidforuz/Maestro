@@ -10,12 +10,14 @@ import '../models/teacher.dart';
 import '../services/maestro_data_source.dart';
 import '../services/lesson_reschedule_data_source.dart';
 import '../services/calendar_availability_data_source.dart';
+import '../services/booking_service.dart';
 import '../services/studio_metrics.dart';
 import '../theme/maestro_theme.dart';
 import '../widgets/async_state.dart';
 import '../widgets/maestro_card.dart';
 import '../widgets/status_badge.dart';
 import 'share_availability_dialog.dart';
+import 'booking_settings_card.dart';
 import 'export_calendar_dialog.dart';
 import 'time_block_dialog.dart';
 
@@ -32,6 +34,7 @@ class CalendarScreen extends StatefulWidget {
     required this.onOpenLesson,
     this.onTeacherChanged,
     this.initialAvailability = false,
+    this.bookingService,
   });
 
   final MaestroDataSource api;
@@ -40,6 +43,7 @@ class CalendarScreen extends StatefulWidget {
   final void Function(Student student, int courseId) onOpenLesson;
   final ValueChanged<Teacher>? onTeacherChanged;
   final bool initialAvailability;
+  final BookingService? bookingService;
 
   @override
   State<CalendarScreen> createState() => _CalendarScreenState();
@@ -481,6 +485,10 @@ class _CalendarScreenState extends State<CalendarScreen> {
               label: const Text('Calendar Settings')),
         ]),
         const SizedBox(height: 12),
+        if (widget.bookingService != null) ...[
+          BookingSettingsCard(service: widget.bookingService!),
+          const SizedBox(height: 12),
+        ],
         Expanded(
             child: _availabilityFuture == null
                 ? const Center(

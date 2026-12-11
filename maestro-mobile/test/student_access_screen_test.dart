@@ -89,7 +89,7 @@ void main() {
         isNull);
 
     await tester.runAsync(() async {
-      service.invitation.complete({'token': 'invite-123'});
+      service.invitation.complete({'token': 'invite-123', 'delivered': true});
       await Future<void>.delayed(Duration.zero);
     });
     await tester.pump();
@@ -108,6 +108,25 @@ void main() {
     expect(tester.takeException(), isNull);
     expect(service.loadCalls, 2);
     expect(service.inviteCalls, 1);
+  });
+
+  testWidgets('undelivered invitation says no email was sent',
+      (tester) async {
+    await showAccess(tester);
+    await tester.enterText(
+        find.byType(TextField).first, 'aria.student@maestro.example');
+    await tester.tap(find.text('Create invitation'));
+    await tester.pump();
+    await tester.runAsync(() async {
+      service.invitation.complete({'token': 'invite-456', 'delivered': false});
+      await Future<void>.delayed(Duration.zero);
+    });
+    await tester.pump();
+    await tester.pumpAndSettle();
+    expect(find.text('Share student invitation manually'), findsOneWidget);
+    expect(find.textContaining('no email was sent'), findsOneWidget);
+    expect(find.text('Invitation sent'), findsNothing);
+    expect(find.text('invite-456'), findsOneWidget);
   });
 
   testWidgets('invitation failure is shown and permits a retry',

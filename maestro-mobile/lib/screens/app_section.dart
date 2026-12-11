@@ -4,6 +4,7 @@ enum AppSection {
   calendar('Calendar'),
   messages('Messages'),
   payments('Payments'),
+  bookingRequests('Booking Requests'),
   settings('Settings');
 
   const AppSection(this.label);

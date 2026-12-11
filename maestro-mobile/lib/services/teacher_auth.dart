@@ -1,5 +1,7 @@
 import 'package:supabase_flutter/supabase_flutter.dart';
 
+import 'password_service.dart';
+
 abstract interface class TeacherAuth {
   bool get hasSession;
   String? get email;
@@ -22,8 +24,8 @@ class SupabaseTeacherAuth implements TeacherAuth {
     return value is Map ? Map<String, dynamic>.from(value) : null;
   }
 
-  Future<bool> registerTeacher(String email, String password,
-      Map<String, dynamic> profile) async {
+  Future<bool> registerTeacher(
+      String email, String password, Map<String, dynamic> profile) async {
     final response = await _client.auth.signUp(
       email: email,
       password: password,
@@ -35,8 +37,8 @@ class SupabaseTeacherAuth implements TeacherAuth {
     return response.session != null;
   }
 
-  Future<void> resetPassword(String email) =>
-      _client.auth.resetPasswordForEmail(email);
+  /// Password change and recovery for this client's user.
+  PasswordAuth get passwords => SupabasePasswordAuth(_client);
 
   @override
   bool get hasSession => _client.auth.currentSession != null;

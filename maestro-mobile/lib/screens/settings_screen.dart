@@ -6,6 +6,7 @@ import '../services/maestro_data_source.dart';
 import '../widgets/maestro_card.dart';
 import '../widgets/section_header.dart';
 import 'invoice_settings_card.dart';
+import 'backup_restore_card.dart';
 
 class SettingsScreen extends StatefulWidget {
   const SettingsScreen({
@@ -14,16 +15,20 @@ class SettingsScreen extends StatefulWidget {
     required this.teacher,
     required this.onTeacherChanged,
     required this.onSignOut,
+    this.onChangePassword,
     this.onSwitchStudent,
     this.onSwitchParent,
+    this.onBackupRestored,
   });
 
   final MaestroDataSource api;
   final Teacher teacher;
   final ValueChanged<Teacher> onTeacherChanged;
   final VoidCallback onSignOut;
+  final VoidCallback? onChangePassword;
   final VoidCallback? onSwitchStudent;
   final VoidCallback? onSwitchParent;
+  final VoidCallback? onBackupRestored;
 
   @override
   State<SettingsScreen> createState() => _SettingsScreenState();
@@ -108,6 +113,12 @@ class _SettingsScreenState extends State<SettingsScreen> {
                       icon: const Icon(Icons.family_restroom_outlined),
                       label: const Text('Parent Portal'),
                     ),
+                  if (widget.onChangePassword != null)
+                    OutlinedButton.icon(
+                      onPressed: widget.onChangePassword,
+                      icon: const Icon(Icons.lock_outline),
+                      label: const Text('Change Password'),
+                    ),
                   OutlinedButton.icon(
                     onPressed: widget.onSignOut,
                     icon: const Icon(Icons.logout),
@@ -151,6 +162,11 @@ class _SettingsScreenState extends State<SettingsScreen> {
               const SizedBox(height: 14),
               InvoiceSettingsCard(
                   client: invoiceClient, teacher: widget.teacher),
+              const SizedBox(height: 14),
+              BackupRestoreCard(
+                client: invoiceClient,
+                onRestored: widget.onBackupRestored ?? () {},
+              ),
             ],
           ],
         ),
